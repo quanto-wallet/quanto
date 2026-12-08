@@ -1,0 +1,28 @@
+{
+  "note": "One place for each network's facts. core, extension, site and scripts read this file. No network caps what a vault holds: depositCapLamports is null on both. program.soSha256/soLen are filled when the fixed program (audit fixes a-d) is built; both networks run the same .so bytes.",
+  "devnet": {
+    "name": "devnet",
+    "rpc": "https://api.devnet.solana.com",
+    "genesisHash": "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG",
+    "programId": "FZQ3qZKCycJn2aFGzn2KJQPkKbH1FxPND7dRbGPi1qmf",
+    "explorerCluster": "devnet",
+    "label": "Quantum-resistant vault on Solana. Hash-based one-time signatures. Experimental, devnet only.",
+    "depositCapLamports": null,
+    "keyWallet": 0
+  },
+  "mainnet": {
+    "name": "mainnet",
+    "rpc": "https://api.mainnet-beta.solana.com",
+    "genesisHash": "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d",
+    "programId": "BKrqz732uS2yjqPqu8wAQicmpXBW88e9FG5XyjvJS4gh",
+    "explorerCluster": "mainnet-beta",
+    "label": "Quantum-resistant vault on Solana. Hash-based one-time signatures. Mainnet beta.",
+    "depositCapLamports": null,
+    "keyWallet": 1
+  },
+  "program": {
+    "source": "WinterWallet 672fc678 (MIT) + the program audit fixes (a)-(d), F-04, F-05 and F-06, proof/PROGRAM-AUDIT.md",
+    "soSha256": "d915abb56f56ea89142132e93d66a9c96c48367f5638b342f34a015a90a55cfa",
+    "soLen": 22848
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "name": "qwallet-core",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "dependencies": {
+    "@solana/codecs": "6.8.0",
+    "@solana/web3.js": "1.98.4",
+    "qwallet-signer": "*"
+  }
+}

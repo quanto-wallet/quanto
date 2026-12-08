@@ -1,0 +1,22 @@
+{
+"words": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+"made_by": "winterwallet-core WinternitzKeypair::from_mnemonic_at (signer/tests/upstream.rs)",
+"roots": [
+  { "wallet": 0, "vault": 0, "position": 0, "root": "3a10ecc32475a0677265a6b0e2da7756edf4998a8e3e8c0d621a35611a202040" },
+  { "wallet": 0, "vault": 0, "position": 1, "root": "e276eb69ea5c0efa1e567adbbe3d55ae80342aa9d27b607e49e2bc4364dd34cb" },
+  { "wallet": 0, "vault": 0, "position": 2, "root": "18fd727112b31d546ff063bd2ba6f48af06c2fa79fab3a681444f5af905e3118" },
+  { "wallet": 0, "vault": 0, "position": 3, "root": "f98ac1bbaeeac7cd2ae4f974f13e6183c099ba4e15e760d36ea7342292812536" },
+  { "wallet": 0, "vault": 1, "position": 0, "root": "e2a08ba1fdfbd0a52738227a29807a9cb0d9af0dd19c9368d603673da0638eca" },
+  { "wallet": 0, "vault": 1, "position": 1, "root": "3171df9ed2a439a7e9212da2c3a0ad50595ab9c61197ae81f4ed5b65d0df7649" },
+  { "wallet": 0, "vault": 1, "position": 2, "root": "3632365a35adb22e1bf9a90338835dcd352d1d45f253ff4561effa01380744d4" },
+  { "wallet": 0, "vault": 1, "position": 3, "root": "921da884e7475183648d2b8c75ead098ab82260a00b815b1c1fbc6d0ecf00f5b" },
+  { "wallet": 1, "vault": 0, "position": 0, "root": "a95e40041e7b771c1c22a922c761b457799a0d2d4089a865e8597e6c8544a41b" },
+  { "wallet": 1, "vault": 0, "position": 1, "root": "ba2105b979d2118b79f800876320e2931aebfdbbf5f852325ef8725de2af390d" },
+  { "wallet": 1, "vault": 0, "position": 2, "root": "6df9f0c4899b5b0003020d86959de6ef7d0720ed6085b20e87a22b311e79f449" },
+  { "wallet": 1, "vault": 0, "position": 3, "root": "9ed2f581838791828c5ad9fb2e90165cc9d274828749c9d2f5e3d5ba182af14f" },
+  { "wallet": 1, "vault": 1, "position": 0, "root": "aec8163f006946db816ab7918ff42ff73ee973344109b4185e12e0dc514904c0" },
+  { "wallet": 1, "vault": 1, "position": 1, "root": "bbfa07745f3908ad33565b696a27c9a62b4d748d33a3e4a2fac51ccac1ca83c1" },
+  { "wallet": 1, "vault": 1, "position": 2, "root": "ebf3e2c23b9edfc614181b6dd6ff9eef7aee3d121328244ab7d148e53fec294c" },
+  { "wallet": 1, "vault": 1, "position": 3, "root": "c6c4a1facc9dcf8b8ccd6489232c291b30aae1252fc9c3badeee381e4a30e519" }
+]
+}

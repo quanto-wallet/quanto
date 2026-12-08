@@ -1,0 +1,21 @@
+[package]
+name = "qwallet-signer"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "WebAssembly calls over the vendored winterwallet-core (unchanged): root at a key position, sign a digest, new seed words."
+
+# Its own workspace: never pulled into another one by accident.
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+wasm-bindgen = "0.2"
+winterwallet-core = { path = "../vendor/winterwallet/core" }
+winterwallet-common = { path = "../vendor/winterwallet/common" }
+
+[profile.release]
+lto = true

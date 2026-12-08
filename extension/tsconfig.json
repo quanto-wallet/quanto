@@ -1,0 +1,9 @@
+{
+  "extends": "./.wxt/tsconfig.json",
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    // The vendored WinterWallet SDK (not ours to change) is written without these two.
+    "noUncheckedIndexedAccess": false,
+    "verbatimModuleSyntax": false
+  }
+}

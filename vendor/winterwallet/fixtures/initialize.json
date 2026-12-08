@@ -1,0 +1,29 @@
+{
+  "instruction_accounts": [
+    {
+      "is_signer": true,
+      "is_writable": true,
+      "pubkey": "cGfHiC6Kgg3FpFZvgwGcswsCRtp4aBP2fzuXRQPizuN"
+    },
+    {
+      "is_signer": false,
+      "is_writable": true,
+      "pubkey": "3RGzodiyjCn4g13JjCUim3xSxc31CXTQZwvzd4vA6wJP"
+    },
+    {
+      "is_signer": false,
+      "is_writable": false,
+      "pubkey": "11111111111111111111111111111111"
+    }
+  ],
+  "instruction_data_len": 801,
+  "instruction_data_sha256": "1d305eb6682c8c54d4aff677651dda887752078f138b8ce1bf721fa82b6a80d8",
+  "legacy_transaction_size": 1090,
+  "name": "initialize_v1",
+  "next_root": "0202020202020202020202020202020202020202020202020202020202020202",
+  "payer": "cGfHiC6Kgg3FpFZvgwGcswsCRtp4aBP2fzuXRQPizuN",
+  "program_id": "BKrqz732uS2yjqPqu8wAQicmpXBW88e9FG5XyjvJS4gh",
+  "wallet_bump": 255,
+  "wallet_id": "0101010101010101010101010101010101010101010101010101010101010101",
+  "wallet_pda": "3RGzodiyjCn4g13JjCUim3xSxc31CXTQZwvzd4vA6wJP"
+}

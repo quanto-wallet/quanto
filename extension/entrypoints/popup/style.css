@@ -1,0 +1,677 @@
+/* The popup, 360 x 600. Tokens come from design/tokens.css (imported first in main.tsx).
+   Machine meets human: mono type, square chips and stepped motion for keys and hashes; soft cards,
+   round buttons and eased motion for everything a person reads and touches. */
+
+* {
+  box-sizing: border-box;
+}
+html,
+body {
+  margin: 0;
+}
+body {
+  width: 360px;
+  height: 600px;
+  overflow: hidden;
+  background: var(--slate);
+  color: var(--ink);
+  font: var(--text-sm) / var(--leading-body) var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+h1,
+h2,
+h3,
+p,
+ol,
+ul {
+  margin: 0;
+}
+.mono {
+  font-family: var(--font-mono);
+}
+
+/* The frame: slate bar on top, lavender in the middle, slate at the bottom. Text sits on the slate ends or on
+   frost cards (AA over both lavender and slate), never straight on the fades. A faint 4px grid on the slate
+   ends is the machine's texture. */
+.app {
+  --fade-top: 84px; /* short fades where frost cards start right under the bar */
+  --fade-bottom: 84px;
+  position: relative;
+  height: 600px;
+  display: grid;
+  grid-template-rows: 56px 1fr;
+  background:
+    linear-gradient(rgb(255 255 255 / 0.035) 1px, transparent 1px) 0 0 / 4px 4px,
+    linear-gradient(90deg, rgb(255 255 255 / 0.035) 1px, transparent 1px) 0 0 / 4px 4px,
+    linear-gradient(
+      180deg,
+      var(--slate) 0,
+      var(--slate) 48px,
+      var(--lavender) var(--fade-top),
+      var(--lavender) calc(100% - var(--fade-bottom)),
+      var(--slate) calc(100% - 48px)
+    );
+}
+.app.hero {
+  --fade-top: 176px; /* welcome and unlock: the mark sits in a long, soft fade */
+  --fade-bottom: 150px;
+}
+.app.with-nav {
+  grid-template-rows: 56px 1fr 56px;
+}
+/* Mainnet beta: the banner row under the bar, on every screen */
+.app.beta {
+  grid-template-rows: 56px 24px 1fr;
+}
+.app.beta.with-nav {
+  grid-template-rows: 56px 24px 1fr 56px;
+}
+.beta-banner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin: 0 var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--violet-mist); /* --ink on it: 10.42:1 */
+  color: var(--ink);
+  font: var(--weight-medium) var(--text-xs) / 1 var(--font-mono);
+  letter-spacing: 0.02em;
+}
+.beta-banner::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  background: var(--violet); /* the machine's square dot, as on the network pill */
+}
+[hidden] {
+  display: none !important;
+}
+
+.bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0 var(--space-4);
+  color: var(--on-slate);
+}
+.bar .title {
+  font-weight: var(--weight-medium);
+}
+.back {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin-left: -6px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--on-slate);
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-human), transform var(--dur-fast) var(--ease-human);
+}
+.back:hover {
+  background: rgb(255 255 255 / 0.08);
+}
+.back:active {
+  transform: scale(0.9);
+}
+.wordmark {
+  font-weight: var(--weight-strong);
+  letter-spacing: 0.01em;
+}
+.net {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px 2px 8px;
+  border: 1px solid rgb(180 175 211 / 0.35);
+  border-radius: var(--radius-full);
+  color: var(--on-slate-soft);
+  font: var(--text-xs) / 1.6 var(--font-mono);
+}
+.net::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  background: var(--violet-soft); /* a square: the machine's dot */
+}
+
+/* Screens */
+.screen-wrap {
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.screen {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4) var(--space-4);
+  animation: screen-in var(--dur-slow) var(--ease-human) both;
+}
+.screen.center {
+  align-items: center;
+  padding-top: var(--space-5);
+}
+@keyframes screen-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+.hero-mark {
+  filter: drop-shadow(0 10px 14px rgb(91 63 224 / 0.45)); /* follows the rings, not a box */
+  animation: pop var(--dur-slow) var(--ease-spring) both;
+}
+@keyframes pop {
+  from {
+    transform: scale(0.8);
+    opacity: 0;
+  }
+}
+
+/* Frost cards */
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  width: 100%;
+  padding: var(--space-4);
+  background: var(--frost);
+  backdrop-filter: var(--frost-blur);
+  border: var(--frost-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--frost-shadow);
+  transition: transform var(--dur-base) var(--ease-human), box-shadow var(--dur-base) var(--ease-human);
+}
+.card.lift:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 1px 2px rgb(30 36 51 / 0.06), 0 16px 32px -12px rgb(30 36 51 / 0.28);
+}
+.card.hero {
+  text-align: center;
+}
+.card h1 {
+  font-size: var(--text-xl);
+  line-height: var(--leading-tight);
+}
+.card h2 {
+  font-size: var(--text-md);
+  font-weight: var(--weight-strong);
+  line-height: var(--leading-tight);
+}
+.lede {
+  color: var(--ink-soft);
+}
+.note,
+.hint,
+.sub {
+  color: var(--ink-soft);
+  font-size: var(--text-xs);
+}
+.card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+.card-head h2 {
+  font-size: var(--text-lg);
+}
+.tag {
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  background: var(--violet-mist);
+  color: var(--ink);
+  font: var(--text-xs) / 1.5 var(--font-mono);
+}
+.amount {
+  font-size: var(--text-xl);
+  font-weight: var(--weight-strong);
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+.amount small {
+  color: var(--ink-soft);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+}
+.addr {
+  margin-top: calc(var(--space-2) * -1);
+  color: var(--ink-soft);
+  font-size: var(--text-xs);
+}
+.row {
+  display: flex;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+/* The vault: a violet seam down its left edge, where machine meets human */
+.card.vault {
+  position: relative;
+  overflow: hidden;
+}
+.card.vault::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 4px;
+  background: repeating-linear-gradient(180deg, var(--violet) 0 4px, var(--violet-soft) 4px 8px);
+}
+.card.vault.closed::before,
+.card.vault.elsewhere::before {
+  background: var(--ink-soft);
+}
+.machine {
+  color: var(--ink-soft);
+  font: var(--text-xs) / 1.4 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The key chain: square chips, the machine's side */
+.chain {
+  display: flex;
+  gap: 6px;
+}
+.key {
+  min-width: 40px;
+  padding: 3px 8px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  text-align: center;
+  font: var(--weight-medium) var(--text-xs) / 1.4 var(--font-mono);
+}
+.key.spent {
+  border-color: rgb(71 76 100 / 0.35);
+  color: var(--ink-soft);
+  text-decoration: line-through;
+}
+.key.live {
+  background: var(--violet);
+  color: var(--on-violet);
+  box-shadow: 0 4px 12px -4px rgb(91 63 224 / 0.7);
+}
+.key.next {
+  border: 1px dashed var(--violet);
+  color: var(--violet);
+}
+/* A spend: the old live key burns out in 8 machine steps; the new live key and the next slide in. */
+.key.burn {
+  animation: burn var(--dur-slow) var(--ease-machine) both;
+}
+@keyframes burn {
+  from {
+    background: var(--violet);
+    color: var(--on-violet);
+    transform: scale(1.08);
+    filter: blur(0);
+  }
+  60% {
+    filter: blur(0.6px);
+  }
+}
+.key.arrive {
+  animation: arrive var(--dur-slow) var(--ease-spring) both;
+}
+@keyframes arrive {
+  from {
+    opacity: 0;
+    transform: translateX(14px);
+  }
+}
+
+/* Buttons and links */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 38px;
+  padding: 0 var(--space-4);
+  border: 0;
+  border-radius: var(--radius-full);
+  font: var(--weight-medium) var(--text-sm) / 1 var(--font-sans);
+  text-decoration: none;
+  cursor: pointer;
+  transition:
+    transform var(--dur-fast) var(--ease-human),
+    background-color var(--dur-fast) var(--ease-human),
+    box-shadow var(--dur-fast) var(--ease-human);
+}
+.btn:active:not(:disabled) {
+  transform: scale(0.96);
+}
+.btn:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+.btn.block {
+  width: 100%;
+}
+.btn.primary {
+  background: var(--violet);
+  color: var(--on-violet);
+  box-shadow: 0 6px 16px -8px rgb(91 63 224 / 0.8);
+}
+.btn.primary:hover:not(:disabled) {
+  background: #4f34d6;
+}
+.btn.soft {
+  background: var(--violet-mist);
+  color: var(--ink);
+}
+.btn.soft:hover:not(:disabled) {
+  background: #cbc2f4;
+}
+.btn.ghost {
+  background: transparent;
+  color: var(--violet);
+}
+.btn.ghost:hover {
+  background: rgb(91 63 224 / 0.08);
+}
+.link {
+  align-self: center;
+  padding: 2px 4px;
+  border: 0;
+  background: none;
+  color: var(--violet);
+  font: var(--text-xs) var(--font-sans);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+:is(.btn, .link, .back, .tabs button, input, textarea):focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* Forms */
+.field {
+  display: grid;
+  gap: 4px;
+}
+.field > span {
+  color: var(--ink-soft);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+}
+input:not([type="checkbox"]),
+textarea {
+  width: 100%;
+  padding: 9px 12px;
+  border: 1px solid #8f8ab0;
+  border-radius: var(--radius-sm);
+  background: #fff;
+  color: var(--ink);
+  font: var(--text-sm) / 1.4 var(--font-sans);
+  transition: border-color var(--dur-fast) var(--ease-human);
+}
+input.mono,
+textarea {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+textarea {
+  resize: none;
+}
+input:focus,
+textarea:focus {
+  border-color: var(--violet);
+}
+.three {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--space-2);
+}
+.check {
+  display: flex;
+  gap: var(--space-2);
+  align-items: flex-start;
+  font-size: var(--text-xs);
+}
+.check input {
+  accent-color: var(--violet);
+  margin: 2px 0 0;
+}
+.error {
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: #fde8ec;
+  color: #8a1531;
+  font-size: var(--text-xs);
+  animation: pop var(--dur-base) var(--ease-spring) both;
+}
+.warn {
+  padding: 8px 10px;
+  border-left: 3px solid var(--violet);
+  background: var(--violet-mist);
+  color: var(--ink);
+  font-size: var(--text-xs);
+}
+/* Home's "Back up your recovery phrase": one plain line that opens the phrase. */
+button.warn {
+  width: 100%;
+  border: 0;
+  border-left: 3px solid var(--violet);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+/* Seed words: numbers in mono (machine), words in sans (human) */
+.words {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  padding: 0;
+  list-style: none;
+}
+.words li {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: var(--violet-mist);
+  animation: screen-in var(--dur-base) var(--ease-human) both;
+}
+.words .n {
+  color: var(--ink-soft);
+  font: var(--text-xs) var(--font-mono);
+}
+.words .w {
+  font-weight: var(--weight-medium);
+}
+
+/* Receive */
+.addr-full {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  justify-content: center;
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--violet-mist);
+  font-size: var(--text-md);
+  letter-spacing: 0.02em;
+}
+
+/* The private key in Settings: one long base58 string, broken anywhere */
+.secret-key {
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--violet-mist);
+  font-size: var(--text-xs);
+  word-break: break-all;
+}
+
+/* Review before signing */
+.facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px var(--space-3);
+  margin: 0;
+  font-size: var(--text-xs);
+}
+.facts dt {
+  color: var(--ink-soft);
+}
+.facts dd {
+  margin: 0;
+}
+.facts dd.addr-full {
+  grid-column: 1 / -1;
+  justify-content: flex-start;
+  font-size: var(--text-sm);
+}
+.review-warnings:empty {
+  display: none;
+}
+
+/* Activity */
+.activity {
+  padding: 0;
+  list-style: none;
+}
+.activity li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid rgb(30 36 51 / 0.08);
+}
+.activity li:last-child {
+  border-bottom: 0;
+}
+.activity strong {
+  display: block;
+  font-weight: var(--weight-medium);
+}
+.activity a {
+  color: var(--violet);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+/* Bottom tabs, on the slate end */
+.tabs {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  align-items: center;
+  padding: 0 var(--space-2);
+}
+.tabs button {
+  height: 40px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--on-slate-soft);
+  font: var(--weight-medium) var(--text-xs) var(--font-sans);
+  cursor: pointer;
+  transition: color var(--dur-fast) var(--ease-human), background-color var(--dur-fast) var(--ease-human), transform var(--dur-fast);
+}
+.tabs button:hover,
+.tabs button[aria-current] {
+  color: var(--on-slate);
+  background: rgb(255 255 255 / 0.07);
+}
+.tabs button:active {
+  transform: scale(0.95);
+}
+
+/* Fault line and the limits sheet */
+.toast {
+  position: absolute;
+  left: var(--space-3);
+  right: var(--space-3);
+  bottom: 64px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--slate);
+  color: var(--on-slate);
+  font-size: var(--text-xs);
+  box-shadow: var(--frost-shadow);
+  animation: pop var(--dur-base) var(--ease-spring) both;
+}
+.sheet-back {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: flex-end;
+  padding: var(--space-2);
+  background: rgb(30 36 51 / 0.55);
+  animation: fade var(--dur-base) var(--ease-human) both;
+}
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+}
+.sheet {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  width: 100%;
+  max-height: 100%;
+  overflow-y: auto;
+  padding: var(--space-4) var(--space-4) 0;
+  background: #fbfafe; /* frost over lavender, solid: nothing shows through the words */
+  border: var(--frost-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--frost-shadow);
+  animation: sheet-up var(--dur-slow) var(--ease-human) both;
+}
+@keyframes sheet-up {
+  from {
+    transform: translateY(24px);
+    opacity: 0;
+  }
+}
+.sheet h2 {
+  font-size: var(--text-lg);
+}
+.sheet:focus {
+  outline: none;
+}
+.sheet h3 {
+  font-size: var(--text-sm);
+}
+.label-line {
+  font-weight: var(--weight-medium);
+}
+.true {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border-left: 3px solid var(--violet);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  background: var(--violet-mist);
+}
+.limits {
+  display: grid;
+  gap: 6px;
+  padding-left: 1.4em;
+  font-size: var(--text-xs);
+}
+.limits .sub {
+  display: block;
+  margin-top: 2px;
+}
+/* Close stays in reach on the 600 px popup: the words scroll under a short fade above it. */
+.sheet-foot {
+  position: sticky;
+  bottom: 0;
+  flex-shrink: 0;
+  margin-top: calc(var(--space-3) * -1); /* the fade takes the place of the gap */
+  padding: var(--space-3) 0 var(--space-4);
+  background: linear-gradient(rgb(251 250 254 / 0), #fbfafe var(--space-3));
+}
+.limits li::marker {
+  font-family: var(--font-mono);
+  color: var(--violet);
+}

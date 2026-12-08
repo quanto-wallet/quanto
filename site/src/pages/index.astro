@@ -1,0 +1,296 @@
+---
+import { existsSync, statSync } from 'node:fs';
+import sharp from 'sharp';
+import '../../../design/tokens.css';
+import '../site.css';
+import font from '@fontsource-variable/plus-jakarta-sans/files/plus-jakarta-sans-latin-wght-normal.woff2?url';
+import extension from '../../../extension/package.json';
+import CopyButton from '../components/CopyButton.astro';
+import LivePanel from '../components/LivePanel.astro';
+import { BRAND, DESCRIPTOR } from '../brand';
+import { LIMITS, MAINNET_LIMITS, TRUE_SENTENCE } from '../honest';
+import { TILE_SVG } from '../tile';
+import { SCREENS } from '../../scripts/screens.mjs';
+
+// This build's network (network.mjs: clusters.json + SITE_NETWORK).
+const NET = __NETWORK__;
+const LABEL = NET.label;
+const limits = NET.mainnet ? MAINNET_LIMITS : LIMITS;
+const labelC = LABEL.split(/(?<=\.) /)[2];
+// scripts/copy-extension-zip.mjs puts this network's built extension here before the build, if there is one.
+const ZIP = 'public/2048bit-extension.zip';
+const zipReady = existsSync(ZIP);
+const zipKb = zipReady ? Math.round(statSync(ZIP).size / 1024) : 0;
+// The status badge: "Mainnet beta" on mainnet, "Devnet" on devnet; nothing else.
+const status = NET.mainnet ? 'Mainnet beta' : 'Devnet';
+const sol = NET.mainnet ? 'SOL' : 'test SOL';
+// The extension's own screens (scripts/copy-screens.mjs puts them in public/screens/ before the build), with their sizes.
+const ALT: Record<string, string> = {
+  '02-create-password': 'The extension: set a password for this device.',
+  '04b-settings-phrase': 'The extension: your recovery phrase, its words blurred in this picture.',
+  '10-home-vault': 'The extension: home, with the Wallet that pays fees and the Vault on one-time keys.',
+  '11-send': 'The extension: send from the vault; one-time key 1 signs, then key 2 takes over.',
+};
+const shots = await Promise.all(
+  SCREENS.map(async (name) => {
+    const { width, height } = await sharp(`public/screens/${name}.webp`).metadata();
+    return { src: `/screens/${name}.webp`, width, height, alt: ALT[name] };
+  }),
+);
+// A 4-point sparkle for the hero's stickers.
+const SPARK = 'M12 1c.6 5.4 2.6 8.4 11 11-8.4 2.6-10.4 5.6-11 11-.6-5.4-2.6-8.4-11-11 8.4-2.6 10.4-5.6 11-11z';
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{BRAND} · {DESCRIPTOR} on Solana ({NET.shown})</title>
+    <meta name="description" content={LABEL} />
+    <meta name="theme-color" content="#F3F1FE" />
+    <meta name="color-scheme" content="light" />
+    <meta name="referrer" content="no-referrer" />
+    <link rel="icon" href="/quanto-tile.svg" type="image/svg+xml" />
+    <link rel="preload" href={font} as="font" type="font/woff2" crossorigin />
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="top">
+      <div class="wrap wide bar">
+        <a class="brand" href="#top"><span class="mark" aria-hidden="true" set:html={TILE_SVG} />{BRAND}</a>
+        <nav aria-label="Sections">
+          <a href="#how">How it works</a>
+          <a href="#install">Install</a>
+          <a href="#live">Live on {NET.name}</a>
+          <a href="#limits">Limits</a>
+        </nav>
+        {zipReady
+          ? <a class="btn lilac nav-dl" href="/2048bit-extension.zip" download>Download</a>
+          : <a class="btn lilac nav-dl" href="#top">Download</a>}
+      </div>
+    </header>
+
+    <main id="main">
+      <section class="hero-band" id="top" aria-labelledby="hero-title">
+        <div class="wrap wide">
+          <div class="hero">
+            <div class="stickers" aria-hidden="true">
+              <span class="stk stk-cat"><span class="stage"><span class="mark cat" set:html={TILE_SVG} /></span></span>
+              <span class="stk stk-key"><span class="badge"><svg class="ic" viewBox="0 0 24 24"><circle cx="8" cy="12" r="3.5" /><path d="M11.5 12H20.5M17.5 12v3M20.5 12v2.5" /></svg></span></span>
+              <span class="stk stk-shield"><span class="badge"><svg class="ic" viewBox="0 0 24 24"><path d="M12 3.5 5 6.5v5c0 4.4 3 7.6 7 9 4-1.4 7-4.6 7-9v-5z" /><circle cx="12" cy="11" r="1.6" /><path d="M12 12.6v3" /></svg></span></span>
+              <svg class="spark sp1" viewBox="0 0 24 24"><path d={SPARK} /></svg>
+              <svg class="spark sp2" viewBox="0 0 24 24"><path d={SPARK} /></svg>
+              <svg class="spark sp3" viewBox="0 0 24 24"><path d={SPARK} /></svg>
+              <svg class="spark sp4" viewBox="0 0 24 24"><path d={SPARK} /></svg>
+            </div>
+            <p class="pill"><span class="pill-dot" aria-hidden="true"></span>{status}</p>
+            <h1 id="hero-title" class="huge">Quantum-resistant for <span class="mark inline-cat" aria-hidden="true" set:html={TILE_SVG} /> everyone</h1>
+            <p class="lede">
+              {NET.mainnet
+                ? 'A Solana vault where every spend is signed with a new one-time key.'
+                : 'A Solana devnet vault where every spend is signed with a new one-time key.'}
+            </p>
+            <div class="actions">
+              {zipReady ? (
+                <a class="btn primary" href="/2048bit-extension.zip" download>
+                  <svg class="ic dl" viewBox="0 0 24 24" aria-hidden="true">
+                    <path class="tray" d="M4.5 14v3.5a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V14" />
+                    <g class="arrow"><path d="M12 4v10" /><path d="M7.5 9.5 12 14l4.5-4.5" /></g>
+                    <path class="tick" d="M8 11.5l3 3 5.5-6" pathLength="1" />
+                  </svg>
+                  Get the extension <span class="btn-net">({NET.shown})</span>
+                </a>
+              ) : (
+                <a class="btn primary" aria-disabled="true">Get the extension <span class="btn-net">({NET.shown})</span></a>
+              )}
+              <a class="btn second" href="#how">See how it works <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 16 16 8M9.5 8H16v6.5" /></svg></a>
+            </div>
+            <p class="hint">
+              {zipReady ? `For Chrome · v${extension.version} · ${zipKb} KB` : 'The extension is not built yet; this button works once it is.'}
+            </p>
+            <p class="dl-note" role="status"></p>
+            {/* The extension's own screens, fanned, rising from the card's bottom edge (its rounded corners clip them). */}
+            <div class="fan" data-reveal>
+              {shots.map((s) => (
+                <figure class="pop"><img src={s.src} width={s.width} height={s.height} alt={s.alt} decoding="async" /></figure>
+              ))}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="how" class="section" aria-labelledby="how-title">
+        <div class="wrap wide">
+          <h2 id="how-title" data-reveal>How it works</h2>
+          <ol class="cards three">
+            <li class="card" data-reveal>
+              <span class="tile" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="3" /><circle cx="12" cy="12" r="3" /><path d="M7 19v1.5M17 19v1.5" /></svg></span>
+              <h3>Make a vault</h3>
+              <p>{BRAND} makes a recovery phrase on your device and opens a vault on {NET.mainnet ? 'Solana' : 'Solana devnet'}. Send {sol} to it; a small fee wallet pays the network fees.</p>
+            </li>
+            <li class="card" data-reveal>
+              <span class="tile" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24"><circle cx="8" cy="12" r="3.5" /><path d="M11.5 12H20.5M17.5 12v3M20.5 12v2.5" /></svg></span>
+              <h3>Sign once</h3>
+              <p>Each spend is signed with a new hash-based one-time key (Winternitz, SHA-256), and the program checks it on chain.</p>
+            </li>
+            <li class="card" data-reveal>
+              <span class="tile" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24"><path d="M4 12h14" /><path d="M13.5 7.5 18 12l-4.5 4.5" /><path d="M21 6v12" /></svg></span>
+              <h3>Move on</h3>
+              <p>Then the vault moves on to the next key. Your device marks a key used before its signature leaves, and an old signature is refused on chain.</p>
+            </li>
+          </ol>
+        </div>
+      </section>
+
+      <section id="install" class="section" aria-labelledby="install-title">
+        <div class="wrap wide">
+          <h2 id="install-title" data-reveal>Install in Chrome</h2>
+          <p class="intro" data-reveal>Four steps, about a minute.</p>
+          <ol class="cards four steps">
+            <li class="card" data-reveal><p>Unzip <strong>2048bit-extension.zip</strong>.</p></li>
+            <li class="card" data-reveal>
+              <p>Open <strong class="url">chrome://extensions</strong> in the address bar.</p>
+              <CopyButton name="chrome://extensions" text="chrome://extensions" />
+            </li>
+            <li class="card" data-reveal><p>Turn on <strong>Developer mode</strong>, top right.</p></li>
+            <li class="card" data-reveal><p>Click <strong>Load unpacked</strong> and choose the unzipped folder. It shows up as {NET.mainnet ? 'Quanto (mainnet beta)' : 'Quanto'}.</p></li>
+          </ol>
+          <p class="keep" data-reveal>Keep the unzipped folder; your recovery phrase restores everything.</p>
+        </div>
+      </section>
+
+      <LivePanel>
+        {/* Hidden until the live panel reads our program as immutable and byte for byte the pinned build. */}
+        <h3 id="protects-title" data-ours-only hidden>What it protects</h3>
+        <p class="protects" data-ours-only hidden>{TRUE_SENTENCE}</p>
+      </LivePanel>
+
+      <section id="limits" class="section limits" aria-labelledby="limits-title">
+        <div class="wrap">
+          <div class="card beta" data-reveal>
+            <p class="beta-title"><span class="pill-dot" aria-hidden="true"></span>{status}</p>
+            <p class="label">{LABEL}</p>
+            <p>
+              {NET.mainnet
+                ? 'This is real SOL. Start small, and read what it does not protect.'
+                : 'This build runs on devnet, with test SOL that has no value. Read what it does not protect.'}
+            </p>
+          </div>
+          <h2 id="limits-title" data-reveal>What it does not protect</h2>
+          <p class="intro" data-reveal>{NET.mainnet ? 'Read these before you put real SOL in it.' : 'Read these before you use it, even on devnet.'}</p>
+          <ol class="card list" data-reveal>
+            {limits.map((limit) => (
+              <li>
+                <span>
+                  {limit}
+                  {limit.startsWith('The live program can be changed') && <span class="note" data-ours-only hidden>Not for our own {NET.name} copy, which the extension uses: its upgrade key was removed for good (see the live check above).</span>}
+                </span>
+              </li>
+            ))}
+          </ol>
+        </div>
+      </section>
+    </main>
+
+    <footer class="foot">
+      <div class="wrap wide">
+        <a class="brand" href="#top"><img class="mark" src="/quanto-tile.svg" alt="" width="28" height="28" />{BRAND}</a>
+        <p>{BRAND} · {DESCRIPTOR}. {labelC}</p>
+        <p>
+          Built on <a href="https://github.com/blueshift-gg/winterwallet" rel="noreferrer">WinterWallet</a> (MIT licence) by its
+          authors. Our copy has its own program id and four small fixes from our own review of the program.
+        </p>
+        <p>No tracking and no cookies. This page loads nothing from other sites; only the live panel talks to a Solana {NET.name} RPC ({new URL(NET.rpc).host}).</p>
+        <p>Type: Plus Jakarta Sans, served from this site under the <a href="/plus-jakarta-sans-OFL.txt">SIL Open Font License</a>.</p>
+      </div>
+    </footer>
+
+    <script>
+      // The page's micro-animations follow what the visitor does. Each one is a class or a data-state that site.css
+      // animates; under prefers-reduced-motion site.css drops the motion and the end state shows at once.
+      const quiet = matchMedia('(prefers-reduced-motion: reduce)');
+
+      // A press from the keyboard (Enter or Space) gets the same push-in as a mouse press (:active in site.css).
+      for (const el of document.querySelectorAll<HTMLElement>('.btn, .copy')) {
+        el.addEventListener('click', (e) => {
+          if (e.detail !== 0) return; // a pointer click: :active already showed it
+          el.classList.remove('is-pressed');
+          void el.offsetWidth;
+          el.classList.add('is-pressed');
+        });
+        el.addEventListener('animationend', (e) => {
+          if (e.target === el && e.animationName === 'press') el.classList.remove('is-pressed');
+        });
+      }
+
+      // Download: the arrow drops into the tray, then a check. The link still downloads as usual.
+      const download = document.querySelector<HTMLAnchorElement>('.hero .btn.primary[href]');
+      const note = document.querySelector<HTMLElement>('.hero .dl-note')!;
+      let reset = 0;
+      download?.addEventListener('click', () => {
+        download.classList.remove('is-done', 'is-back');
+        void download.offsetWidth; // restart the animation on a second click
+        download.classList.add('is-done');
+        note.textContent = 'Download started. Next: the four install steps below.';
+        clearTimeout(reset);
+        reset = window.setTimeout(() => download.classList.replace('is-done', 'is-back'), 2600);
+      });
+      download?.addEventListener('animationend', (e) => {
+        if (e.animationName === 'arrow-in') download.classList.remove('is-back');
+      });
+
+      // Copy: the two sheets fold into a check and "Copy" slides up to "Copied".
+      const said = document.createElement('p');
+      said.className = 'sr-only';
+      said.setAttribute('role', 'status');
+      document.body.append(said);
+      for (const button of document.querySelectorAll<HTMLButtonElement>('.copy')) {
+        let back = 0;
+        button.addEventListener('click', async () => {
+          const from = button.dataset.copyFrom;
+          const text = (from ? document.querySelector(from)?.textContent : button.dataset.copy)?.trim() ?? '';
+          try {
+            await navigator.clipboard.writeText(text);
+          } catch {
+            said.textContent = 'Could not copy. Select the text and copy it by hand.';
+            return;
+          }
+          button.dataset.state = 'copied';
+          said.textContent = `Copied ${text}`;
+          clearTimeout(back);
+          back = window.setTimeout(() => delete button.dataset.state, 1600);
+        });
+      }
+
+      // Scrolling: the violet ghost cat drifts a little further from the white cat, and the hero's stickers drift up a
+      // little, each at its own pace (site.css reads --scroll: 0 at the top, 1 after 360 px).
+      let frame = 0;
+      const drift = () => {
+        frame = 0;
+        document.documentElement.style.setProperty('--scroll', quiet.matches ? '0' : Math.min(1, scrollY / 360).toFixed(3));
+      };
+      addEventListener('scroll', () => (frame ||= requestAnimationFrame(drift)), { passive: true });
+      drift(); // a reload or a link that lands part way down starts from where the page is
+
+      // Scroll reveal: once the visitor scrolls, each part still below the screen waits faded and 16 px low
+      // (.reveal-wait) and fades and rises in as it comes into view. Nothing is hidden before the first scroll, so the
+      // page as it loads (and with no JavaScript, or with reduced motion) shows everything.
+      if (!quiet.matches && 'IntersectionObserver' in window) {
+        const seen = new IntersectionObserver((entries) => {
+          for (const e of entries) {
+            if (!e.isIntersecting) continue;
+            e.target.classList.remove('reveal-wait');
+            seen.unobserve(e.target);
+          }
+        }, { rootMargin: '0px 0px -6% 0px' });
+        addEventListener('scroll', () => {
+          for (const el of document.querySelectorAll<HTMLElement>('[data-reveal]')) {
+            if (el.getBoundingClientRect().top < innerHeight) continue; // on screen or above it: it stays as it is
+            el.classList.add('reveal-wait');
+            seen.observe(el);
+          }
+        }, { once: true, passive: true });
+      }
+    </script>
+  </body>
+</html>

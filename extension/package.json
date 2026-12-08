@@ -1,0 +1,29 @@
+{
+  "name": "qwallet-extension",
+  "private": true,
+  "type": "module",
+  "version": "0.1.2",
+  "scripts": {
+    "build": "WXT_NETWORK=devnet wxt zip",
+    "build:mainnet": "WXT_NETWORK=mainnet wxt zip",
+    "dev": "wxt",
+    "typecheck": "wxt prepare && tsc --noEmit",
+    "test": "vitest run test",
+    "e2e": "node e2e/run.mjs"
+  },
+  "dependencies": {
+    "@solana/codecs-strings": "6.8.0",
+    "@solana/web3.js": "1.98.4",
+    "buffer": "6.0.3",
+    "qwallet-core": "*",
+    "qwallet-signer": "*",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.2",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "wxt": "0.21.5"
+  }
+}

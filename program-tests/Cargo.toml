@@ -1,0 +1,33 @@
+[package]
+name = "qwallet-program-tests"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "LiteSVM tests of the compiled WinterWallet program (our copy, vendor/winterwallet): the program audit's 4 exploits must be refused, plus the normal path and F-04. The .so is loaded from a path (QWALLET_SO)."
+
+# Its own workspace: never pulled into the vendored one.
+[workspace]
+
+[dev-dependencies]
+litesvm = "0.18"
+winterwallet-client = { path = "../vendor/winterwallet/client" }
+winterwallet-core = { path = "../vendor/winterwallet/core" }
+winterwallet-common = { path = "../vendor/winterwallet/common" }
+solana-keypair = "3"
+solana-signer = "3"
+solana-transaction = { version = "4", features = ["wincode"] }
+solana-message = "4"
+solana-instruction = "3.4"
+solana-address = "2.6"
+solana-account = "4"
+solana-system-interface = { version = "3.2", features = ["bincode"] }
+solana-rent = "4.4"
+serde_json = "1"
+
+[features]
+# Speak the RETIRED program's messages (before the audit fixes): only for the RED run against the old .so,
+# with path deps pointing at the old vendored source. Never on by default.
+old-protocol = []
+# Speak the (a)-(e) program's messages (commit 6cf668b: no account flags): only for the F-05/F-06 RED run
+# against that build, with path deps pointing at that commit's vendored source. Never on by default.
+ae-protocol = []

@@ -1,0 +1,90 @@
+/* 2048bit design tokens, shared by the extension and the site (theme: DESIGN.md).
+   Plain CSS custom properties: no build step, no web fonts, nothing fetched.
+   Machine meets human: mono type and stepped easing for machine detail (hashes, key numbers),
+   sans type and soft easing for everything people read and touch. */
+
+:root {
+  /* Colour */
+  --lavender: #E3DEFB;     /* main background, the middle of the page */
+  --slate: #1E2433;        /* deep slate, the top and bottom edges */
+  --violet: #5B3FE0;       /* accent: buttons, links, focus, the key-rotation animation */
+  --violet-soft: #9D8CEC;  /* tint: violet + 40% white; accent and links on slate */
+  --violet-mist: #D6CFF7;  /* tint: violet + 75% white; fills (selected, tracks, chips); text on it is --ink */
+
+  /* Page: slate -> lavender -> slate, top to bottom.
+     Text sits on the lavender band or on a slate end, never on the fade between. */
+  --page-gradient: linear-gradient(180deg, var(--slate) 0%, var(--lavender) 30%, var(--lavender) 70%, var(--slate) 100%);
+
+  /* Frost card: background var(--frost); backdrop-filter var(--frost-blur); border var(--frost-border); box-shadow var(--frost-shadow) */
+  --frost: rgb(255 255 255 / 0.84);
+  --frost-blur: blur(16px) saturate(140%);
+  --frost-border: 1px solid rgb(255 255 255 / 0.9);
+  --frost-shadow: 0 1px 2px rgb(30 36 51 / 0.06), 0 8px 28px -8px rgb(30 36 51 / 0.18);
+
+  /* Text. WCAG 2.x contrast ratios; AA body text needs 4.5:1.
+     "frost" = the card composited over lavender (#FBFAFE) / over slate (#DBDCDE, the darkest place a card can sit).
+       --ink            lavender 11.88   frost 14.91 / 11.29   violet-mist 10.42
+       --ink-soft       lavender  6.48   frost  8.13 /  6.16
+       --violet (links) lavender  4.98   frost  6.25 /  4.73   (not on slate 2.38, not on violet-mist 4.37)
+       --on-slate       slate 13.88
+       --on-slate-soft  slate  7.39
+       --violet-soft    slate  5.46
+       --on-violet      violet 6.50
+     Checked by design/test/tokens.test.ts. */
+  --ink: #1E2433;
+  --ink-soft: #474C64;
+  --on-slate: #F3F1FD;
+  --on-slate-soft: #B4AFD3;
+  --on-violet: #FFFFFF;
+
+  /* Focus: box-shadow; the white ring shows on slate (15.49), the violet ring on lavender and frost (4.98+) */
+  --focus-ring: 0 0 0 2px #FFFFFF, 0 0 0 4px var(--violet);
+
+  /* Type: system stacks only (nothing downloaded) */
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, "Cascadia Mono", "Roboto Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
+  --text-xs: 0.75rem;   /* 12px: mono detail, captions */
+  --text-sm: 0.875rem;  /* 14px: labels, secondary */
+  --text-md: 1rem;      /* 16px: body */
+  --text-lg: 1.25rem;   /* 20px: card titles */
+  --text-xl: 1.5rem;    /* 24px: balances */
+  --text-2xl: 2rem;     /* 32px: section heads */
+  --text-3xl: 3rem;     /* 48px: site hero */
+  --leading-tight: 1.15;
+  --leading-body: 1.5;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-strong: 600;
+
+  /* Shape and space (4px grid) */
+  --radius-sm: 8px;
+  --radius-md: 14px;
+  --radius-lg: 20px;
+  --radius-full: 999px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+  --space-8: 64px;
+
+  /* Motion: micro-animations only */
+  --dur-fast: 120ms;   /* press, hover, focus */
+  --dur-base: 200ms;   /* cards, toasts, value changes */
+  --dur-slow: 320ms;   /* key rotation, page enter */
+  --ease-human: cubic-bezier(0.22, 1, 0.36, 1);     /* soft settle */
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1); /* small overshoot, for pops */
+  --ease-machine: steps(8, end);                    /* digit ticks, the key counter advancing */
+}
+
+/* Reduced motion: every duration becomes 0, so anything timed with these tokens just jumps to its end state.
+   JS animation (the extension's `motion`) must also honour the setting, e.g. <MotionConfig reducedMotion="user">. */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-fast: 0ms;
+    --dur-base: 0ms;
+    --dur-slow: 0ms;
+  }
+}

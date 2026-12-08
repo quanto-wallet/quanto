@@ -1,0 +1,394 @@
+/* Quanto: the site's look (a friendly, airy style; it replaces the plain
+   light design). Ours only: our name, our cat, our words, our popup screenshots, our violet range.
+   - Page: pale lavender (#F3F1FE) everywhere, lots of air. Ink is a dark eggplant (#3C315B), never pure black; a muted
+     eggplant (#5A5078) for secondary text. Links and focus rings are our violet (#5B3FE0).
+   - Nav: a floating white pill, centred and sticky, with the section links; our cat and name at the far left, a lilac
+     "Download" pill at the far right. The lilac is a tint of our #7B5CFF (#BDADFF: #7B5CFF halfway to white), dark text.
+   - Type: Plus Jakarta Sans (OFL), self-hosted: one latin woff2 (variable, 200-800), preloaded. Big headlines, tight leading.
+   - Hero: a big rounded card (32 px) with a soft violet-to-lavender gradient, our stickers (the cat tile, a key, a shield,
+     4-point sparkles), the headline with the cat inline, the lilac download and a white "See how it works", and the
+     popups fanned along its bottom edge. Then white cards.
+   - Motion follows what the visitor does (press, download, copy, hover lift, the ghost cat, the live dot), plus a soft
+     scroll reveal (fade + 16 px rise), stickers that bob twice as the page opens (under 5 s, WCAG 2.2.2) and drift
+     with scroll, and popups that rise out of the hero's edge and fan out as it opens (under 1.5 s).
+     prefers-reduced-motion: nothing moves; every end state shows at once.
+   The cat is white, so it always sits on its dark tile (src/tile.ts), never on white or lavender.
+   Contrast (WCAG 2.x): --ink on the page 10.6, on white 11.8, on the lilac 5.9 (hover 5.2), on the hero's most violet
+   text area (#C4B4FF) 6.4; --fg on the page 6.6, on white 7.4, on #DED6FF 5.3; --accent on the page 5.8, on white 6.5. */
+@font-face {
+  font-family: 'Plus Jakarta Sans';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 200 800;
+  src: url('../node_modules/@fontsource-variable/plus-jakarta-sans/files/plus-jakarta-sans-latin-wght-normal.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+:root {
+  --font: 'Plus Jakarta Sans', var(--font-sans);
+  --page: #F3F1FE;
+  --surface: #FFFFFF;
+  --ink: #3C315B;
+  --fg: #5A5078;
+  --accent: #5B3FE0;
+  --accent-hi: #7B5CFF;
+  --lilac: #BDADFF;
+  --lilac-hi: #B19FFF;
+  --white: #FFFFFF;
+  --wash: #ECE8FD;
+  --line: #E4DFF8;
+  --accent-line: rgb(91 63 224 / 0.3);
+  --round: 28px;
+  --press: cubic-bezier(0.3, 0, 0.6, 1);
+  --float: cubic-bezier(0.45, 0, 0.55, 1);
+  --soft: 0 1px 2px rgb(60 49 91 / 0.05), 0 10px 30px -14px rgb(60 49 91 / 0.22);
+  --lift: 0 1px 2px rgb(60 49 91 / 0.06), 0 4px 12px -6px rgb(60 49 91 / 0.2);
+  --lift-pressed: 0 0 1px rgb(60 49 91 / 0.3);
+  --card-shadow: 0 1px 2px rgb(60 49 91 / 0.04), 0 22px 44px -30px rgb(60 49 91 / 0.4);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; background: var(--page); }
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--fg);
+  font: 450 1.0625rem / 1.6 var(--font);
+  -webkit-font-smoothing: antialiased;
+}
+.wrap { width: min(100% - 2 * clamp(16px, 4vw, 32px), 760px); margin-inline: auto; }
+.wrap.wide { width: min(100% - 2 * clamp(16px, 4vw, 32px), 1240px); }
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.mark { display: inline-block; flex: none; }
+.mark svg, img.mark { display: block; width: 100%; height: auto; }
+.ic { display: block; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; overflow: visible; }
+h1, h2, h3 { color: var(--ink); font-weight: 800; line-height: 1.05; }
+strong { color: var(--ink); font-weight: 700; }
+
+a { color: var(--accent); text-decoration-color: rgb(91 63 224 / 0.45); text-underline-offset: 3px; text-decoration-thickness: 1px; transition: text-decoration-thickness var(--dur-fast) var(--ease-human); }
+a:hover { text-decoration-thickness: 2px; }
+:is(a, button):focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: var(--radius-sm); }
+
+.skip {
+  position: absolute; left: var(--space-4); top: calc(-1 * var(--space-8)); z-index: 20;
+  padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm);
+  background: var(--accent); color: var(--white); font-weight: 600;
+}
+.skip:focus { top: var(--space-3); }
+
+/* The top bar floats: our cat and name at the left, the white pill of links in the middle, Download at the right. */
+.top { position: sticky; top: 0; z-index: 10; padding-block: 12px; pointer-events: none; }
+.bar { position: relative; display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); min-height: 52px; }
+.bar > * { pointer-events: auto; }
+.brand {
+  display: inline-flex; align-items: center; gap: 10px;
+  color: var(--ink); text-decoration: none; font-weight: 800; font-size: 1.1875rem; letter-spacing: -0.02em;
+}
+.top .brand { padding: 6px 16px 6px 6px; border-radius: var(--radius-full); background: var(--surface); box-shadow: var(--soft); }
+.brand .mark { width: 36px; }
+.top nav {
+  position: absolute; left: 50%; translate: -50% 0; display: none; gap: 2px; padding: 6px;
+  border-radius: var(--radius-full); background: var(--surface); box-shadow: var(--soft);
+}
+.top nav a {
+  padding: 10px 18px; border-radius: var(--radius-full); color: var(--ink); text-decoration: none; font-size: 0.9375rem; font-weight: 600;
+  transition: background-color var(--dur-fast) var(--ease-human);
+}
+.top nav a:hover { background: var(--wash); }
+.top nav a:focus-visible { border-radius: var(--radius-full); outline-offset: -2px; }
+@media (min-width: 940px) { .top nav { display: flex; } }
+
+/* Hero: one big rounded card in a soft violet-to-lavender gradient, with the
+   headline and its popups inside it: our stickers, the badge, the headline
+   with the cat inline (the page's h1), one promise, the download and "See how it works", and the extension's own screens
+   fanned along the card's bottom edge, rising out of it (its rounded corners clip them). */
+.hero-band { padding-top: var(--space-2); }
+.hero {
+  position: relative; isolation: isolate; overflow: hidden;
+  display: flex; flex-direction: column; align-items: center; text-align: center;
+  padding: 128px var(--space-4) 0; border-radius: 32px;
+  background:
+    radial-gradient(42% 60% at 0% 0%, rgb(123 92 255 / 0.5), transparent 70%),
+    radial-gradient(38% 55% at 100% 8%, rgb(123 92 255 / 0.34), transparent 70%),
+    radial-gradient(45% 55% at 100% 100%, rgb(157 134 255 / 0.3), transparent 70%),
+    radial-gradient(60% 50% at 50% 100%, rgb(255 255 255 / 0.55), transparent 75%),
+    linear-gradient(175deg, #CBBDFF 0%, #DCD3FF 48%, #EEE9FF 100%);
+}
+@media (min-width: 900px) { .hero { padding: 88px var(--space-8) 0; } }
+.hero > :not(.stickers) { position: relative; z-index: 1; }
+.pill {
+  display: inline-flex; align-items: center; gap: var(--space-2); margin: 0;
+  padding: 6px 14px 6px 12px; border-radius: var(--radius-full); background: var(--surface);
+  font-size: 0.875rem; font-weight: 700; color: var(--ink); box-shadow: var(--lift);
+}
+.pill-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent-hi); flex: none; }
+.huge { margin: var(--space-4) 0 0; max-width: 14ch; font-size: clamp(2.75rem, 6.4vw + 0.5rem, 5.5rem); line-height: 1; letter-spacing: -0.045em; text-wrap: balance; }
+.inline-cat { width: 0.9em; vertical-align: -0.1em; margin-inline: 0.02em; filter: drop-shadow(0 8px 14px rgb(60 40 140 / 0.28)); }
+.lede { margin: var(--space-4) 0 0; max-width: 34rem; color: var(--ink); font-size: 1.1875rem; font-weight: 500; text-wrap: balance; }
+.actions { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: var(--space-3); margin-top: var(--space-5); }
+.hint { margin: var(--space-3) 0 0; color: var(--ink); font-size: var(--text-sm); font-weight: 500; }
+.dl-note { margin: var(--space-1) 0 0; min-height: 1.5em; color: var(--ink); font-size: var(--text-sm); font-weight: 600; }
+.dl-note:not(:empty) { animation: rise var(--dur-slow) var(--ease-human); }
+
+/* The stickers: ours, pure SVG/CSS. They bob twice as the page opens and drift up a little with scroll (--scroll). */
+.stickers { position: absolute; inset: 0; z-index: 0; }
+.stk { position: absolute; translate: 0 calc(var(--scroll, 0) * var(--par, -20px)); rotate: var(--tilt, 0deg); transition: translate 600ms var(--ease-human); }
+.stk > * { display: block; animation: bob 2s var(--float) 2 both; }
+.stk-cat { left: 7%; top: 22px; width: 84px; --tilt: -8deg; --par: -28px; }
+.stk-key { right: 7%; top: 30px; width: 62px; --tilt: 12deg; --par: -40px; }
+.stk-key > * { animation-delay: 0.3s; }
+.stk-shield { left: 50%; top: 40px; width: 52px; margin-left: -26px; --tilt: -6deg; --par: -16px; }
+.stk-shield > * { animation-delay: 0.6s; }
+.stage { padding: 5px; border-radius: 27%; background: var(--white); box-shadow: 0 18px 30px -14px rgb(60 40 140 / 0.5); }
+.stage .mark { width: 100%; }
+.badge {
+  display: grid; place-items: center; aspect-ratio: 1; border: 5px solid var(--white); border-radius: 50%;
+  background: linear-gradient(140deg, #9D86FF, var(--accent)); color: var(--white);
+  box-shadow: 0 18px 30px -14px rgb(60 40 140 / 0.5);
+}
+.badge .ic { width: 52%; height: 52%; stroke-width: 2.2; }
+.stk-shield .badge { border-radius: 32%; background: linear-gradient(140deg, #F4F1FF, var(--lilac)); color: var(--ink); }
+.spark { position: absolute; width: 18px; height: 18px; fill: var(--white); animation: twinkle 2s var(--float) 2 both; }
+.sp1 { left: 29%; top: 30px; }
+.sp2 { right: 27%; top: 92px; width: 14px; height: 14px; fill: var(--accent-hi); animation-delay: 0.5s; }
+.sp3 { left: 4%; top: 128px; width: 12px; height: 12px; animation-delay: 0.9s; }
+.sp4 { right: 4%; top: 136px; width: 18px; height: 18px; animation-delay: 0.2s; }
+@media (min-width: 900px) {
+  .stk-cat { left: 3%; top: 64px; width: 92px; }
+  .stk-key { right: 4%; top: 56px; width: 84px; }
+  .stk-shield { left: auto; right: 6%; top: 292px; width: 76px; margin: 0; }
+  .sp1 { left: 22%; top: 56px; width: 26px; height: 26px; }
+  .sp2 { right: 24%; top: 132px; width: 18px; height: 18px; }
+  .sp3 { left: 9%; top: 318px; width: 22px; height: 22px; }
+  .sp4 { right: 3%; top: 236px; width: 22px; height: 22px; }
+}
+@media (min-width: 1200px) {
+  .stk-cat { left: 6%; top: 72px; width: 128px; }
+  .stk-key { right: 7%; top: 60px; width: 100px; }
+  .stk-shield { right: 9%; width: 84px; }
+  .sp3 { left: 12%; }
+  .sp4 { right: 4%; }
+}
+/* The logo's ghost cat: it sits a little behind the white one and drifts further out on hover and with scroll. */
+.mark svg g[mask] > path {
+  --drift: max(var(--hover, 0), var(--scroll, 0));
+  translate: calc(var(--drift) * 2.6px) calc(var(--drift) * -2.2px);
+  transition: translate 520ms var(--ease-human);
+}
+.stage:hover, .brand:hover { --hover: 1; }
+
+/* Buttons: lilac pills with dark text. A press pushes them in (0.97) and they spring back; hover lifts 2 px. */
+.btn {
+  position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 10px;
+  min-height: 48px; padding: 0 var(--space-5); border: 1px solid transparent; border-radius: var(--radius-full);
+  font: 700 var(--text-md) / 1 var(--font); color: var(--ink); text-decoration: none; cursor: pointer; user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 360ms var(--ease-spring), box-shadow 360ms var(--ease-human), background-color var(--dur-fast) var(--ease-human);
+}
+.btn.lilac, .btn.primary { background: var(--lilac); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.5), 0 8px 20px -10px rgb(91 63 224 / 0.55); }
+.nav-dl { min-height: 52px; padding: 0 26px; font-size: 0.9375rem; }
+/* The download's words are one run of inline text after the icon, "Get the extension (network)", so on a very narrow
+   screen they wrap as words, centred, instead of as two boxes. */
+.btn.primary { display: inline-block; padding: 18px 32px 18px 28px; font-size: 1.0625rem; line-height: 24px; text-align: center; text-wrap: balance; }
+.btn.primary .ic { display: inline-block; vertical-align: -5px; margin-right: 8px; }
+.btn-net { font-weight: 500; }
+@media (max-width: 400px) { .btn.primary { padding-inline: 20px 22px; font-size: 0.9375rem; } }
+/* "See how it works": the hero's second button, a white pill as tall as the download. */
+.btn.second { min-height: 62px; padding: 0 24px 0 28px; gap: 8px; background: var(--surface); font-size: 1.0625rem; box-shadow: var(--lift); }
+.btn.second .ic { width: 18px; height: 18px; }
+@media (max-width: 400px) { .btn.second { min-height: 52px; font-size: 0.9375rem; } }
+.btn.quiet { min-height: 40px; padding: 0 var(--space-4); gap: var(--space-2); background: var(--surface); border-color: var(--line); font-weight: 600; font-size: var(--text-sm); box-shadow: var(--lift); }
+@media (hover: hover) {
+  .btn:hover { transform: translateY(-2px); }
+  .btn.lilac:hover, .btn.primary:hover { background: var(--lilac-hi); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.5), 0 14px 28px -10px rgb(91 63 224 / 0.6); }
+  .btn.quiet:hover, .btn.second:hover { background: var(--wash); }
+}
+.btn:active {
+  transform: scale(0.97);
+  transition: transform 90ms var(--press), box-shadow 90ms var(--press);
+}
+.btn.lilac:active, .btn.primary:active { box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.4), 0 3px 8px -5px rgb(91 63 224 / 0.6); }
+.btn.quiet:active, .btn.second:active, .copy:active { box-shadow: var(--lift-pressed); }
+/* The same push-in for a press from the keyboard (the page's script adds .is-pressed). */
+.is-pressed { animation: press 240ms var(--press); }
+@keyframes press { 35% { transform: scale(0.97); } }
+.btn:focus-visible { border-radius: var(--radius-full); }
+.btn.primary[aria-disabled="true"] { background: none; border: 1px dashed var(--accent-line); color: var(--ink); box-shadow: none; cursor: not-allowed; transform: none; }
+.btn[aria-disabled="true"]:not(.primary) { cursor: progress; transform: none; }
+
+/* Download: the arrow falls into the tray, the tray gives a little as it lands, then a check draws itself. */
+.dl .arrow, .dl .tray { transform-box: fill-box; }
+.dl .tray { transform-origin: 50% 100%; }
+.dl .tick { stroke-dasharray: 1; stroke-dashoffset: 1; }
+.is-done .dl .arrow { opacity: 0; animation: drop 280ms cubic-bezier(0.55, 0, 0.85, 0.35) both; }
+.is-done .dl .tray { animation: catch 420ms var(--ease-spring) 180ms both; }
+.is-done .dl .tick { stroke-dashoffset: 0; animation: draw var(--dur-slow) var(--ease-human) 290ms both; }
+.is-back .dl .arrow { animation: arrow-in var(--dur-slow) var(--ease-human) both; }
+.is-back .dl .tick { animation: fade-out 160ms linear both; }
+@keyframes drop { 0% { transform: translateY(0); opacity: 1; } 70% { transform: translateY(5px); opacity: 1; } 100% { transform: translateY(7px); opacity: 0; } }
+@keyframes catch { 0% { transform: none; } 35% { transform: translateY(1px) scale(1.08, 0.8); } 100% { transform: none; } }
+@keyframes draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes arrow-in { from { transform: translateY(-8px); opacity: 0; } }
+@keyframes fade-out { from { stroke-dashoffset: 0; opacity: 1; } to { stroke-dashoffset: 0; opacity: 0; } }
+
+/* Copy: the back sheet slides onto the front one, both fold away, a check draws, and "Copy" slides up to "Copied". */
+.copy {
+  display: inline-flex; align-items: center; gap: 6px; flex: none; height: 34px; padding: 0 14px 0 11px;
+  border: 1px solid var(--line); border-radius: var(--radius-full); background: var(--surface); color: var(--ink);
+  font: 600 0.8125rem / 1 var(--font); cursor: pointer; -webkit-tap-highlight-color: transparent; box-shadow: var(--lift);
+  transition: transform 360ms var(--ease-spring), box-shadow 360ms var(--ease-human), background-color var(--dur-base) var(--ease-human), border-color var(--dur-base) var(--ease-human);
+}
+.copy .ic { width: 16px; height: 16px; }
+.copy :is(.sheet-front, .sheet-back) { transform-box: fill-box; transform-origin: center; transition: transform var(--dur-base) var(--ease-human), opacity var(--dur-base) var(--ease-human); }
+.copy .tick { stroke-dasharray: 1; stroke-dashoffset: 1; transition: stroke-dashoffset var(--dur-fast) var(--ease-human); }
+.copy-say { display: grid; height: 1.2em; overflow: hidden; line-height: 1.2; }
+.copy-say > span { grid-area: 1 / 1; transition: transform var(--dur-base) var(--ease-human), opacity var(--dur-base) var(--ease-human); }
+.copy-say > span + span { transform: translateY(100%); opacity: 0; }
+.copy[data-state="copied"] { background: var(--wash); border-color: var(--accent-line); color: var(--accent); }
+.copy[data-state="copied"] .sheet-back { transform: translate(3px, 3px); opacity: 0; }
+.copy[data-state="copied"] .sheet-front { transform: scale(0.3); opacity: 0; transition-delay: 60ms; }
+.copy[data-state="copied"] .tick { stroke-dashoffset: 0; transition-duration: var(--dur-slow); transition-delay: 140ms; }
+.copy[data-state="copied"] .copy-say > span:first-child { transform: translateY(-100%); opacity: 0; }
+.copy[data-state="copied"] .copy-say > span + span { transform: none; opacity: 1; }
+@media (hover: hover) { .copy:hover { transform: translateY(-1px); background: var(--wash); } }
+.copy:active { transform: scale(0.97); transition: transform 90ms var(--press), box-shadow 90ms var(--press); }
+.copy:focus-visible { border-radius: var(--radius-full); }
+
+/* Sections: lots of air, centred headlines, white rounded cards. */
+.section { padding-block: clamp(64px, 9vw, 120px) 0; scroll-margin-top: 84px; }
+h2 { margin: 0 0 var(--space-4); font-size: clamp(2.25rem, 4vw + 0.75rem, 4rem); letter-spacing: -0.035em; text-align: center; text-wrap: balance; }
+.intro { margin: 0 auto var(--space-7); max-width: 40rem; color: var(--fg); text-align: center; font-size: 1.125rem; }
+.card { background: var(--surface); border-radius: var(--round); padding: var(--space-5); box-shadow: var(--card-shadow); }
+@media (min-width: 760px) { .card { padding: var(--space-6); } }
+#how h2, #live h2 { margin-bottom: var(--space-7); }
+
+/* The popups: the extension's own screens, fanned along the hero's bottom edge. The fan shows the top of each (about
+   two thirds); the rest runs past the card's edge and is clipped. As the page opens they rise out of the edge, stacked,
+   and fan out (under 1.5 s); a fan still below the screen at the first scroll waits for its scroll reveal instead. */
+.fan { --w: 150px; position: relative; align-self: stretch; height: calc(var(--w) * 0.8 + 24px); margin-top: var(--space-5); }
+.pop {
+  position: absolute; left: 50%; top: 0; width: var(--w); margin: 0 0 0 calc(var(--w) / -2);
+  border: 4px solid var(--white); border-radius: calc(var(--w) * 0.1); overflow: hidden; background: var(--white);
+  box-shadow: 0 2px 6px rgb(60 49 91 / 0.08), 0 30px 50px -28px rgb(60 49 91 / 0.55);
+  transform: translate(calc(var(--x) * var(--w)), var(--y)) rotate(var(--r));
+  transition: transform 800ms var(--ease-human), opacity 600ms var(--ease-human), translate 360ms var(--ease-spring);
+  transition-delay: calc(var(--n) * 70ms), calc(var(--n) * 70ms), 0ms;
+  animation: fan-in 1s var(--ease-human) calc(120ms + var(--n) * 90ms) backwards;
+}
+.pop img { display: block; width: 100%; height: auto; }
+.pop:nth-child(1) { --n: 0; --x: -1.05; --y: 30px; --r: -9deg; z-index: 1; }
+.pop:nth-child(2) { --n: 1; --x: -0.36; --y: 4px; --r: -3deg; z-index: 2; }
+.pop:nth-child(3) { --n: 2; --x: 0.36; --y: 4px; --r: 3deg; z-index: 3; }
+.pop:nth-child(4) { --n: 3; --x: 1.05; --y: 30px; --r: 9deg; z-index: 2; }
+@media (hover: hover) { .pop:hover { translate: 0 -8px; } }
+@media (min-width: 700px) { .fan { --w: 220px; } }
+@media (min-width: 1100px) {
+  .fan { --w: 264px; margin-top: var(--space-6); }
+  .pop:nth-child(1) { --x: -1.3; }
+  .pop:nth-child(2) { --x: -0.44; }
+  .pop:nth-child(3) { --x: 0.44; }
+  .pop:nth-child(4) { --x: 1.3; }
+}
+@keyframes fan-in { from { transform: translate(0, 45%) rotate(0deg); opacity: 0; } 35% { opacity: 1; } }
+
+/* Scroll reveal (the page's script): a part below the screen waits faded and 16 px low, then fades and rises in. The
+   popups wait stacked, and fan out as they come in. */
+[data-reveal] { transition: opacity 700ms var(--ease-human), transform 700ms var(--ease-human); }
+.reveal-wait:not(.fan) { opacity: 0; transform: translateY(16px); }
+.fan.reveal-wait .pop { --x: 0; --y: 56px; --r: 0deg; opacity: 0; }
+.reveal-wait, .reveal-wait .pop { transition: none !important; } /* the wait starts at once; only the reveal moves */
+
+/* How it works and install: white rounded cards */
+.cards { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-4); }
+@media (min-width: 860px) { .cards.three { grid-template-columns: repeat(3, 1fr); gap: var(--space-5); } }
+@media (min-width: 700px) { .cards.four { grid-template-columns: repeat(2, 1fr); } }
+@media (min-width: 1100px) { .cards.four { grid-template-columns: repeat(4, 1fr); } }
+.cards .card { transition: opacity 700ms var(--ease-human), transform 700ms var(--ease-human), translate 360ms var(--ease-spring), box-shadow 360ms var(--ease-human); }
+@media (hover: hover) { .cards .card:hover { translate: 0 -4px; box-shadow: 0 1px 2px rgb(60 49 91 / 0.04), 0 28px 48px -28px rgb(60 49 91 / 0.45); } }
+.cards .tile {
+  display: grid; place-items: center; width: 52px; height: 52px; border-radius: 18px;
+  background: var(--wash); color: var(--accent);
+}
+.cards .tile .ic { width: 24px; height: 24px; }
+.cards h3 { margin: var(--space-5) 0 var(--space-2); font-size: 1.5rem; letter-spacing: -0.02em; }
+.cards p { margin: 0; color: var(--fg); }
+.steps { counter-reset: step; }
+.steps li { counter-increment: step; display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-4); color: var(--ink); }
+.steps li::before {
+  content: counter(step); display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%;
+  background: var(--lilac); color: var(--ink); font-size: 1.0625rem; font-weight: 800;
+}
+.steps li p { color: var(--ink); }
+.steps strong { white-space: nowrap; }
+.steps .url { font-variant-ligatures: none; letter-spacing: 0.01em; }
+.keep { margin: var(--space-5) 0 0; padding: var(--space-4) var(--space-5); border-radius: var(--round); background: var(--wash); color: var(--ink); font-weight: 600; text-align: center; }
+
+/* Live panel */
+#live .wrap { max-width: 880px; }
+#live .intro { margin-top: calc(-1 * var(--space-5)); }
+.live { display: grid; gap: var(--space-5); }
+.head { display: flex; gap: var(--space-3); align-items: baseline; }
+.head p { margin: 0; color: var(--fg); }
+.head strong { font-size: var(--text-lg); margin-right: var(--space-1); }
+.dot { position: relative; flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--accent-hi); translate: 0 -1px; }
+.dot::after { content: ""; position: absolute; inset: 0; border-radius: 50%; }
+.live[data-state="loading"] .dot { animation: breathe 0.9s var(--ease-human) infinite alternate; }
+/* Once a read comes back, the dot pulses gently three times (4.2 s) and rests: live, but not blinking for ever. */
+.live:is([data-state="immutable"], [data-state="upgradeable"], [data-state="differs"], [data-state="none"], [data-state="other"]) .dot::after { animation: ping 1.4s var(--ease-human) 3; }
+.live:is([data-state="upgradeable"], [data-state="differs"]) .dot { background: none; border: 2px solid var(--accent-hi); }
+.live:is([data-state="none"], [data-state="other"], [data-state="error"], [data-state="refused"]) .dot { background: none; border: 2px solid var(--fg); }
+
+.live dl { margin: 0; display: grid; }
+.live dl > div { display: grid; gap: var(--space-1); padding-block: var(--space-3); border-top: 1px solid var(--line); }
+@media (min-width: 640px) { .live dl > div { grid-template-columns: 9rem 1fr; gap: var(--space-4); align-items: center; } }
+.live dt { font-size: var(--text-sm); color: var(--fg); }
+.live dd { margin: 0; overflow-wrap: anywhere; color: var(--ink); }
+.live .prog { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-3); }
+.addr { font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
+.live[data-state="loading"] dd { opacity: 0.45; }
+.live:not([data-state="loading"]) dd { animation: settle var(--dur-base) var(--ease-human); }
+.foot-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--space-3); min-height: 40px; }
+.slot { font-size: var(--text-xs); color: var(--fg); font-variant-numeric: tabular-nums; }
+.again .turn { width: 16px; height: 16px; }
+.live[data-state="loading"] .again .turn { animation: turn 0.9s linear infinite; }
+
+#live h3 { margin: var(--space-7) 0 var(--space-3); font-size: 1.5rem; letter-spacing: -0.02em; }
+.protects { margin: 0; padding: var(--space-4) var(--space-5); border-radius: var(--round); background: var(--surface); font-size: 1.125rem; color: var(--ink); box-shadow: var(--card-shadow); }
+
+/* Beta note and the limits */
+.beta { margin-bottom: var(--space-8); background: linear-gradient(160deg, #E4DDFF, var(--surface) 70%); }
+.beta p { margin: var(--space-3) 0 0; color: var(--fg); }
+.beta .beta-title { display: flex; align-items: center; gap: var(--space-2); margin: 0; color: var(--ink); font-weight: 800; font-size: 1.25rem; }
+.beta .label { color: var(--ink); font-weight: 600; }
+.limits .list { list-style: none; margin: 0; display: grid; gap: var(--space-5); counter-reset: limit; }
+.limits li { counter-increment: limit; display: grid; grid-template-columns: 32px 1fr; gap: var(--space-4); color: var(--ink); }
+.limits li::before {
+  content: counter(limit); display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%;
+  background: var(--wash); color: var(--ink); font-size: var(--text-sm); font-weight: 800;
+}
+.limits li > span { padding-top: 3px; }
+.limits .note { display: block; margin-top: var(--space-1); font-size: var(--text-sm); color: var(--fg); }
+
+/* Footer */
+.foot { margin-top: clamp(64px, 9vw, 120px); color: #6B6388; font-size: 12px; line-height: 1.5; font-weight: 400; } /* a real footer, very small, muted, low emphasis; #6B6388 on the page is 5.0:1 (AA) */
+.foot .wrap { display: grid; gap: 2px; padding-block: var(--space-5) var(--space-5); border-top: 1px solid var(--line); }
+.foot p { margin: 0; max-width: 110ch; }
+.foot a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.foot .brand { margin-bottom: 6px; justify-self: start; font-size: 13px; color: inherit; text-decoration: none; }
+.foot .brand .mark { width: 20px; height: 20px; }
+
+@keyframes rise { from { opacity: 0; transform: translateY(4px); } }
+@keyframes settle { from { opacity: 0.45; transform: translateY(2px); } }
+@keyframes breathe { to { opacity: 0.35; transform: scale(0.7); } }
+@keyframes ping { from { box-shadow: 0 0 0 0 rgb(123 92 255 / 0.6); } to { box-shadow: 0 0 0 12px rgb(123 92 255 / 0); } }
+@keyframes turn { to { transform: rotate(1turn); } }
+@keyframes bob { 50% { transform: translateY(-10px); } }
+@keyframes twinkle { 50% { transform: scale(0.6); opacity: 0.6; } }
+
+/* Reduced motion: nothing moves; every state (the check, "Copied", the drift, the reveal) is shown or skipped at once. */
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+  .mark svg g[mask] > path, .stk { translate: none; }
+}

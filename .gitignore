@@ -1,0 +1,5 @@
+node_modules/
+signer/target/
+signer/pkg/
+# run logs (QW_PROOF_DIR's default): never committed
+/proof/

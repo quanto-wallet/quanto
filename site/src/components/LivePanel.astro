@@ -1,0 +1,204 @@
+---
+import CopyButton from './CopyButton.astro';
+// This build's network (network.mjs: clusters.json + SITE_NETWORK).
+const NET = __NETWORK__;
+const OURS = NET.programId;
+---
+<section id="live" class="section" aria-labelledby="live-title">
+  <div class="wrap">
+    <h2 id="live-title">Live on {NET.name}</h2>
+    <p class="intro" data-ours-only hidden>
+      Your browser reads this straight from Solana {NET.name} when the page opens: our own copy of the WinterWallet
+      program, the one the extension uses.
+    </p>
+    <div class="card live" data-state="loading" aria-busy="true">
+      <div class="head" role="status">
+        <span class="dot" aria-hidden="true"></span>
+        <p><strong data-f="status">Asking {NET.name}…</strong> <span data-f="detail"></span></p>
+      </div>
+      <dl>
+        <div>
+          <dt>Program</dt>
+          <dd class="prog">
+            <span><a class="addr" data-f="program" href={`https://explorer.solana.com/address/${OURS}?cluster=${NET.explorerCluster}`} rel="noreferrer">{OURS}</a> <span data-f="whose"></span></span>
+            <CopyButton name="program address" from={'#live [data-f="program"]'} />
+          </dd>
+        </div>
+        <div data-row><dt>Upgrade authority</dt><dd data-f="authority">…</dd></div>
+        <div data-row><dt>Program size</dt><dd data-f="size">…</dd></div>
+        <div data-row><dt>Build</dt><dd data-f="build">…</dd></div>
+        <div data-row><dt>Last activity</dt><dd data-f="activity">…</dd></div>
+      </dl>
+      <div class="foot-row">
+        <span class="slot" data-f="slot"></span>
+        <button type="button" class="btn quiet again" hidden>
+          <svg class="ic turn" viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3" /><path d="M19.5 4.5v4h-4" /></svg>
+          <span data-f="again">Check again</span>
+        </button>
+      </div>
+      <noscript><p>Turn on JavaScript to see the live status, or open the program on Solana Explorer.</p></noscript>
+    </div>
+    <slot />
+  </div>
+</section>
+
+<script>
+  // Reads one program's status from this build's network. Refuses to show anything if the RPC's genesis hash is not
+  // that network's. Our program counts as ours only when it is immutable and its bytes are the pinned build.
+  const NET = __NETWORK__;
+  const LOADER = 'BPFLoaderUpgradeab1e11111111111111111111111';
+  const OURS = NET.programId;
+  const B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+  const explorer = (kind: 'address' | 'tx', id: string) => `https://explorer.solana.com/${kind}/${id}?cluster=${NET.explorerCluster}`;
+
+  // ?program=<address> checks another program (used by the site test); anything that is not an address is ignored.
+  const asked = new URLSearchParams(location.search).get('program');
+  const id = asked && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(asked) ? asked : OURS;
+
+  const card = document.querySelector<HTMLElement>('.live')!;
+  const field = (name: string) => card.querySelector<HTMLElement>(`[data-f="${name}"]`)!;
+  const again = card.querySelector<HTMLButtonElement>('.again')!;
+
+  async function rpc(method: string, params: unknown[] = []): Promise<any> {
+    for (let attempt = 1; ; attempt++) {
+      const res = await fetch(NET.rpc, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+      });
+      const body = await res.json().catch(() => null);
+      // The public RPC rate-limits; wait and ask again a few times.
+      if ((res.status === 429 || body?.error?.code === 429) && attempt < 4) {
+        await new Promise((r) => setTimeout(r, 800 * attempt));
+        continue;
+      }
+      if (!res.ok || !body || body.error) throw new Error(body?.error?.message ?? `HTTP ${res.status}`);
+      return body.result;
+    }
+  }
+
+  function base58(bytes: Uint8Array) {
+    let n = 0n;
+    for (const b of bytes) n = n * 256n + BigInt(b);
+    let s = '';
+    for (; n > 0n; n /= 58n) s = B58[Number(n % 58n)] + s;
+    for (const b of bytes) { if (b) break; s = '1' + s; }
+    return s;
+  }
+
+  async function sha256hex(bytes: Uint8Array) {
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+    return Array.from(digest, (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+
+  function ago(unixSeconds: number) {
+    const rtf = new Intl.RelativeTimeFormat('en', { numeric: 'auto' });
+    let v = Math.round(unixSeconds - Date.now() / 1000);
+    for (const [unit, size] of [['second', 60], ['minute', 60], ['hour', 24]] as const) {
+      if (Math.abs(v) < size) return rtf.format(v, unit);
+      v = Math.round(v / size);
+    }
+    return rtf.format(v, 'day');
+  }
+
+  function link(kind: 'address' | 'tx', target: string, text: string) {
+    const a = document.createElement('a');
+    a.href = explorer(kind, target);
+    a.rel = 'noreferrer';
+    if (kind === 'address') a.className = 'addr';
+    a.textContent = text;
+    return a;
+  }
+
+  async function read() {
+    if ((await rpc('getGenesisHash')) !== NET.genesisHash) return { state: 'refused' } as const;
+    const program = await rpc('getAccountInfo', [id, { encoding: 'jsonParsed' }]);
+    const slot: number = program.context.slot;
+    const acc = program.value;
+    if (!acc) return { state: 'none', slot } as const;
+    const ok = acc.executable && acc.owner === LOADER && acc.data?.parsed?.type === 'program';
+    if (!ok) return { state: 'other', slot } as const;
+    const len = NET.soLen ?? 0;
+    const [data, sigs] = await Promise.all([
+      rpc('getAccountInfo', [acc.data.parsed.info.programData, { encoding: 'base64', dataSlice: { offset: 0, length: 45 + len } }]),
+      rpc('getSignaturesForAddress', [id, { limit: 1 }]),
+    ]);
+    if (!data.value) return { state: 'other', slot } as const;
+    // ProgramData account: u32 tag, u64 deploy slot, Option<Pubkey> upgrade authority (1 + 32 bytes), then the program.
+    const bytes = Uint8Array.from(atob(data.value.data[0]), (c) => c.charCodeAt(0));
+    const authority = bytes[12] === 1 ? base58(bytes.subarray(13, 45)) : null;
+    // The program's first soLen bytes must hash to the pinned soSha256 (clusters.json).
+    const match = NET.soSha256 !== null && bytes.length === 45 + len && (await sha256hex(bytes.subarray(45))) === NET.soSha256;
+    return {
+      state: authority ? 'upgradeable' : match ? 'immutable' : 'differs',
+      slot,
+      authority,
+      match,
+      size: data.value.space - 45,
+      last: sigs[0] ?? null,
+    } as const;
+  }
+
+  const WORDS = {
+    immutable: ['Deployed, immutable.', 'No key can change this program any more, and its bytes are our published build.'],
+    differs: ['Deployed, immutable, not our build.', 'Its bytes are not the build we publish, so this page makes no claim about it.'],
+    upgradeable: ['Deployed, upgradeable.', 'One ordinary key can still change this program.'],
+    none: ['Not deployed.', `There is no program at this address on ${NET.name} yet.`],
+    other: ['Not a deployed program.', 'This address holds something, but not a program we can read.'],
+    refused: ['Refused.', `The RPC did not answer as ${NET.name} (wrong genesis hash), so nothing is shown.`],
+    error: [`Could not reach ${NET.name}.`, `The ${NET.name} RPC did not answer. Try again in a moment.`],
+  };
+
+  async function check() {
+    card.dataset.state = 'loading';
+    card.setAttribute('aria-busy', 'true');
+    // While it asks, the button stays where it is (and keeps focus), its arrow turning (site.css), and says so.
+    again.setAttribute('aria-disabled', 'true');
+    field('again').textContent = 'Checking…';
+    field('status').textContent = `Asking ${NET.name}…`;
+    field('detail').textContent = '';
+
+    let r;
+    try {
+      r = await read();
+    } catch {
+      r = { state: 'error' } as const;
+    }
+
+    const [status, detail] = WORDS[r.state];
+    field('status').textContent = status;
+    field('detail').textContent = detail;
+    field('program').textContent = id;
+    (field('program') as HTMLAnchorElement).href = explorer('address', id);
+    field('whose').textContent = id === OURS ? '' : '(not our program; test view)';
+    // The page's claims about our immutable copy (the True sentence among them) show only when this read backs them:
+    // our program, immutable, byte for byte the pinned build. Otherwise (and with no JavaScript) they stay hidden.
+    const backed = id === OURS && r.state === 'immutable';
+    document.querySelectorAll<HTMLElement>('[data-ours-only]').forEach((el) => (el.hidden = !backed));
+
+    const deployed = r.state === 'immutable' || r.state === 'differs' || r.state === 'upgradeable';
+    card.querySelectorAll<HTMLElement>('[data-row]').forEach((row) => (row.hidden = !deployed));
+    if (deployed) {
+      field('authority').replaceChildren(r.authority ? link('address', r.authority, r.authority) : 'None (immutable)');
+      field('size').textContent = `${r.size.toLocaleString('en')} bytes`;
+      field('build').textContent = r.match
+        ? `Our published build (sha256 ${NET.soSha256!.slice(0, 16)}…)`
+        : NET.soSha256 ? 'Not our published build' : 'No published build to compare yet';
+      field('activity').replaceChildren(
+        r.last
+          ? link('tx', r.last.signature, r.last.blockTime ? ago(r.last.blockTime) : `slot ${r.last.slot.toLocaleString('en')}`)
+          : 'No transactions yet',
+        r.last?.err ? ' (a failed transaction)' : '',
+      );
+    }
+    field('slot').textContent = 'slot' in r ? `read at ${NET.name} slot ${r.slot.toLocaleString('en')}` : '';
+    card.dataset.state = r.state;
+    card.setAttribute('aria-busy', 'false');
+    again.removeAttribute('aria-disabled');
+    again.hidden = false;
+    field('again').textContent = 'Check again';
+  }
+
+  again.addEventListener('click', () => card.dataset.state !== 'loading' && check());
+  check();
+</script>

@@ -1,0 +1,20 @@
+{
+  "name": "Quanto",
+  "symbol": "QNT",
+  "description": "Quantum-resistant vault wallet on Solana. Hash-based one-time signatures.",
+  "image": "https://twentyfortyeightbit.pages.dev/2048bit-icon-1024.png",
+  "external_url": "https://twentyfortyeightbit.pages.dev",
+  "website": "https://twentyfortyeightbit.pages.dev",
+  "extensions": {
+    "website": "https://twentyfortyeightbit.pages.dev"
+  },
+  "properties": {
+    "category": "image",
+    "files": [
+      {
+        "uri": "https://twentyfortyeightbit.pages.dev/2048bit-icon-1024.png",
+        "type": "image/png"
+      }
+    ]
+  }
+}

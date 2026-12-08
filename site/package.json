@@ -1,0 +1,21 @@
+{
+  "name": "2048bit-site",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/copy-extension-zip.mjs && node scripts/copy-coin.mjs && node scripts/copy-screens.mjs && ASTRO_TELEMETRY_DISABLED=1 astro build",
+    "build:mainnet": "SITE_NETWORK=mainnet npm run build",
+    "preview": "ASTRO_TELEMETRY_DISABLED=1 astro preview --host 127.0.0.1 --port 4321",
+    "preview:mainnet": "SITE_NETWORK=mainnet ASTRO_TELEMETRY_DISABLED=1 astro preview --host 127.0.0.1 --port 4322",
+    "test": "npm run build && npm run build:mainnet && playwright test"
+  },
+  "dependencies": {
+    "astro": "7.4.14"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "@fontsource-variable/plus-jakarta-sans": "5.3.1",
+    "@playwright/test": "1.65.2",
+    "sharp": "0.35.6"
+  }
+}

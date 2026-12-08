@@ -1,0 +1,94 @@
+{
+  "advance_digest": "2d4769aaf7882ad725c15e668ebaf1bceaf9348bf1e7a9e4348bd725f11d96ed",
+  "advance_instruction_accounts": [
+    {
+      "is_signer": false,
+      "is_writable": true,
+      "pubkey": "3RGzodiyjCn4g13JjCUim3xSxc31CXTQZwvzd4vA6wJP"
+    },
+    {
+      "is_signer": false,
+      "is_writable": false,
+      "pubkey": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+    },
+    {
+      "is_signer": false,
+      "is_writable": true,
+      "pubkey": "8EtiUEXLDm4XnvZaXKwzbXwZznQRApfW2NjzPAgebb8z"
+    },
+    {
+      "is_signer": false,
+      "is_writable": true,
+      "pubkey": "FGBgsmcgiXTsDi92iCUuuBd25gsaF29Fa5cb8CsHhJtt"
+    },
+    {
+      "is_signer": false,
+      "is_writable": false,
+      "pubkey": "3RGzodiyjCn4g13JjCUim3xSxc31CXTQZwvzd4vA6wJP"
+    }
+  ],
+  "advance_instruction_data_len": 814,
+  "advance_instruction_data_sha256": "dc9754ff716d8b6185675074ee54371e809f39073af81188773f442e240e703f",
+  "amount": "123456789",
+  "ata_program": "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL",
+  "current_root": "0202020202020202020202020202020202020202020202020202020202020202",
+  "destination_ata": "FGBgsmcgiXTsDi92iCUuuBd25gsaF29Fa5cb8CsHhJtt",
+  "inner_instruction_data": "0315cd5b0700000000",
+  "legacy_transaction_size": 1169,
+  "mint": "LbUiWL3xVV8hTFYBVdbTNrpDo41NKS6o3LHHuDzjfcY",
+  "name": "advance_token_transfer_v1",
+  "new_root": "0404040404040404040404040404040404040404040404040404040404040404",
+  "passthrough_accounts": [
+    {
+      "is_signer": false,
+      "is_writable": false,
+      "pubkey": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+    },
+    {
+      "is_signer": false,
+      "is_writable": true,
+      "pubkey": "8EtiUEXLDm4XnvZaXKwzbXwZznQRApfW2NjzPAgebb8z"
+    },
+    {
+      "is_signer": false,
+      "is_writable": true,
+      "pubkey": "FGBgsmcgiXTsDi92iCUuuBd25gsaF29Fa5cb8CsHhJtt"
+    },
+    {
+      "is_signer": false,
+      "is_writable": false,
+      "pubkey": "3RGzodiyjCn4g13JjCUim3xSxc31CXTQZwvzd4vA6wJP"
+    }
+  ],
+  "payer": "cGfHiC6Kgg3FpFZvgwGcswsCRtp4aBP2fzuXRQPizuN",
+  "payload": "010309000315cd5b0700000000",
+  "program_id": "BKrqz732uS2yjqPqu8wAQicmpXBW88e9FG5XyjvJS4gh",
+  "recipient_owner": "QWmroo4YnnMqYW3cnxWkFdaTxGD3P7vMSzwMHGbUzwF",
+  "signed_accounts": [
+    {
+      "is_signer": false,
+      "is_writable": false,
+      "pubkey": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+    },
+    {
+      "is_signer": false,
+      "is_writable": true,
+      "pubkey": "8EtiUEXLDm4XnvZaXKwzbXwZznQRApfW2NjzPAgebb8z"
+    },
+    {
+      "is_signer": false,
+      "is_writable": true,
+      "pubkey": "FGBgsmcgiXTsDi92iCUuuBd25gsaF29Fa5cb8CsHhJtt"
+    },
+    {
+      "is_signer": false,
+      "is_writable": true,
+      "pubkey": "3RGzodiyjCn4g13JjCUim3xSxc31CXTQZwvzd4vA6wJP"
+    }
+  ],
+  "source_ata": "8EtiUEXLDm4XnvZaXKwzbXwZznQRApfW2NjzPAgebb8z",
+  "token_program": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+  "wallet_bump": 255,
+  "wallet_id": "0101010101010101010101010101010101010101010101010101010101010101",
+  "wallet_pda": "3RGzodiyjCn4g13JjCUim3xSxc31CXTQZwvzd4vA6wJP"
+}

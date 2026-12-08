@@ -1,0 +1,5 @@
+# The signer's Rust, pinned (extension audit M6): rustup builds the WebAssembly signer with exactly this compiler.
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+targets = ["wasm32-unknown-unknown"]

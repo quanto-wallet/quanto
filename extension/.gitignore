@@ -1,0 +1,7 @@
+.output/
+.output-practice/
+.output-mainnet/
+.output-practice-mainnet/
+.wxt/
+test-results/
+playwright-report/

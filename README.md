@@ -1,0 +1,115 @@
+# Quanto
+
+Quanto (the 2048bit quantum-resistant vault) is a Solana wallet, in beta: a Chrome extension with two accounts from one
+24-word recovery phrase.
+
+- **Wallet**: an ordinary Solana account with an ordinary (Ed25519) key. It holds SOL and pays the network fees.
+- **Vault**: a quantum-resistant account. "Funds in the vault can only be moved with a hash-based one-time signature.
+  Breaking Solana's normal signatures (Ed25519) with a quantum computer does not move them." Each spend is signed once by
+  a Winternitz one-time key (SHA-256), and the vault moves on to the next key; its address stays the same.
+
+The vault is an account of the 2048bit program: our copy of [WinterWallet](https://github.com/blueshift-gg/winterwallet)
+(MIT, commit 672fc678) with a few security fixes (`core/PROGRAM.md`). "2048bit" is a name, not a strength: the strength
+is about 88 bits against a quantum attacker (see the limits below).
+
+## The program
+
+| Network | Program id | Upgrade authority |
+|---|---|---|
+| Mainnet | `BKrqz732uS2yjqPqu8wAQicmpXBW88e9FG5XyjvJS4gh` | none: immutable, nobody can change it |
+| Devnet | `FZQ3qZKCycJn2aFGzn2KJQPkKbH1FxPND7dRbGPi1qmf` | none: immutable |
+
+Both run the same bytes: sha256 `d915abb56f56ea89142132e93d66a9c96c48367f5638b342f34a015a90a55cfa`, 22,848 bytes
+(`clusters.json`, the one place for each network's facts). Check them on chain with the Solana CLI:
+
+```sh
+solana -u https://api.mainnet-beta.solana.com program show BKrqz732uS2yjqPqu8wAQicmpXBW88e9FG5XyjvJS4gh
+#   Authority: none
+solana -u https://api.mainnet-beta.solana.com program dump BKrqz732uS2yjqPqu8wAQicmpXBW88e9FG5XyjvJS4gh onchain.so
+head -c 22848 onchain.so | sha256sum
+#   d915abb56f56ea89142132e93d66a9c96c48367f5638b342f34a015a90a55cfa
+```
+
+For devnet use `-u https://api.devnet.solana.com` and the devnet id.
+
+## Build it and check the hashes
+
+Every build here is reproducible: the same inputs give the same bytes. `docs/REPRODUCIBLE-BUILD.md` has the toolchain and
+the details.
+
+```sh
+npm ci                          # Node 24, at the repository root
+npm run build -w signer         # signer/pkg: the WebAssembly signer; it fails unless its sha256 = signer/WASM-SHA256
+npm run check                   # the unit tests
+npm run typecheck -w extension
+npm run build -w extension      # devnet: extension/.output/qwallet-extension-<version>-chrome.zip
+WXT_MAINNET_RPC=https://... npm run build:mainnet -w extension
+                                # mainnet beta: extension/.output-mainnet/qwallet-extension-mainnet-<version>-chrome.zip
+sha256sum extension/.output-mainnet/*.zip
+scripts/check-build.sh          # rebuilds the program from a clean copy: sha256 d915abb5..., 22,848 bytes = clusters.json
+```
+
+- **The program**: `scripts/check-build.sh` builds `vendor/winterwallet` at HEAD in a scratch folder (cargo-build-sbf
+  4.5.0, platform-tools v1.57, `--locked`) and compares it with `clusters.json`: sha256 `d915abb5...`, 22,848 bytes, the
+  same bytes as on chain.
+- **The extension**: the mainnet build takes its RPC URL as an input, `WXT_MAINNET_RPC`, and compiles it in (the
+  extension talks to that one RPC, and its manifest allows only that host). So the zip's bytes depend on the URL: the
+  same tree and the same URL give the same zip, byte for byte. The published zips were built with the project's own RPC
+  URL, which is not in this repository, so their exact hashes rebuild only with that URL. An RPC URL can carry an API
+  key: keep it in your shell, never in a committed file or a log.
+
+## Settings (environment variables)
+
+| Variable | What it is |
+|---|---|
+| `WXT_MAINNET_RPC` | the mainnet extension build's RPC (https), compiled into the build |
+| `SITE_MAINNET_RPC` | the mainnet website build's RPC (https), for its live check of the program |
+| `QW_DEVNET_FEE_PAYER` | path to a devnet keypair file that pays the fees of the core proof and the extension's `--devnet` run; read by path, never printed |
+| `QW_MAINNET_KEYS_DIR` | for `scripts/deploy-mainnet.sh` only: the folder, outside the repository, with `deployer.json` and `program.json` (raw logs go to its `logs/`) |
+| `QW_PROOF_DIR` | where the test runners write their logs; default `proof/` in the repository, which git ignores |
+| `QW_RPC`, `QW_CU_PRICE` | for `scripts/deploy-mainnet.sh` only: an RPC to use instead of `clusters.json`'s (it must answer with mainnet's genesis hash), and the compute-unit price of the deploy's transactions. The script's header names its go-ahead variable for `--go` |
+
+## Tests
+
+- `npm run check`: the unit tests (signer, core, design tokens, extension), and a check that no tracked file holds
+  private paths or names.
+- `npm run proof`: the core proof (`DECISION.md` section 3): a new vault on real devnet, deposit, two one-time-signed
+  withdrawals, replayed and tampered spends refused by the program, restore, close. It needs `QW_DEVNET_FEE_PAYER`.
+  With `PRACTICE_RPC=http://127.0.0.1:<port>` it runs on a local `solana-test-validator` instead.
+- `node core/practice/run.mjs`: the wallet-safety tests on a local validator.
+- `node extension/e2e/run.mjs [--mainnet-rules | --devnet]`: the built extension end to end in Chromium (Playwright), on
+  a local validator, or on real devnet with `--devnet`. It deletes its builds when the extension's code has uncommitted
+  changes, so run it on committed code.
+- `cd program-tests && cargo test`: the program's exploit tests in LiteSVM, each asserting the exploit is refused.
+- `cd site && npm ci && npm test`: both website builds (devnet and mainnet beta) and their Playwright tests.
+
+## What it does not protect
+
+Mainnet beta. Read these before you put real SOL in it.
+
+1. The fee-paying account is an ordinary Solana account. Only the small fee balance is at risk, not the vault.
+2. Money sent out of the vault to a normal address is under ordinary keys again the moment it lands.
+3. Strength is about 88 bits against a quantum attacker (176-bit digest, chosen to fit a transaction). Not a NIST-standard scheme.
+4. Each key signs once. Signing two different things with one key can lose the funds. The wallet enforces this; never use the same seed words on two devices at once.
+
+## Repository
+
+| Folder | What |
+|---|---|
+| `signer/` | WinterWallet's Rust signing crate, compiled to WebAssembly |
+| `core/` | the vault and the one-time rule (a key is marked used before its signature leaves the device) |
+| `extension/` | the Chrome extension (WXT, React, Manifest V3) |
+| `site/` | the website (Astro), one static page per network |
+| `vendor/winterwallet/` | the program, its SDK and its tests (`PINNED.txt` says what changed) |
+| `program-tests/` | LiteSVM tests of the compiled program |
+| `scripts/` | `check-build.sh` (program rebuild check), `deploy-mainnet.sh` (the deploy, done once) |
+| `design/`, `brand/` | design tokens, icons and the logo |
+
+`DECISION.md` (what we built on and why), `DESIGN.md` (the look) and `core/PROGRAM.md` (the program's changes and
+deploys) say more.
+
+## Licence
+
+MIT, see `LICENSE`. `vendor/winterwallet/` is WinterWallet, MIT, Copyright (c) 2026 Dean Little; its notice is kept in
+`vendor/winterwallet/LICENSE` and in `LICENSE`. The website's font, Plus Jakarta Sans, is under the SIL Open Font
+License, served with the site.

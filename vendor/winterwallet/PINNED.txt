@@ -1,0 +1,15 @@
+WinterWallet, vendored as a plain copy of the tree at one commit, with only the changes listed below.
+
+URL:     https://github.com/blueshift-gg/winterwallet
+Commit:  672fc6789b1532ee680f24842d235e0be8737b61 ("Cargo fixes", 27 Apr 2026)
+Tree:    30332d076f19db559ff1eea0569db1f186d99a65
+Licence: MIT (see LICENSE in this folder, kept as is)
+Copied:  7 Dec 2026, with `git archive 672fc678` (88 files; `diff -r` against the checkout showed no differences)
+
+The only change first allowed here was the program-ID line (DECISION.md section 3 step 6):
+common/src/lib.rs `declare_id!` and sdk/ts/src/constants.ts WINTERWALLET_PROGRAM_ID.
+Since 7 Dec 2026, after the program audit: also the program audit fixes (a)-(d) and F-04,
+with the client, SDK, tests and fixtures to match (commits 153a692, 5b6a700; DECISION.md section 5, core/PROGRAM.md).
+And the audit's F-05 (account flags signed; at most 64 passthrough accounts) and F-06 (equal new root
+refused), with the client, SDK, CLI call sites, tests and fixtures to match.
+Nothing else.

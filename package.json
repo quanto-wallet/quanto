@@ -1,0 +1,10 @@
+{
+  "name": "qwallet",
+  "private": true,
+  "type": "module",
+  "workspaces": ["signer", "core", "extension"],
+  "scripts": {
+    "check": "vitest run signer/test core/test design/test extension/test scripts/test",
+    "proof": "vitest run --reporter=verbose signer/test/fixture.test.ts core/proof"
+  }
+}

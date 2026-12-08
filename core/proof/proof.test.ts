@@ -1,0 +1,293 @@
+// THE PROOF TEST (DECISION.md section 3), devnet, like live, against the program the vendored SDK
+// names (our own immutable copy after step 6): new seed words -> create vault -> deposit -> withdraw
+// with one WebAssembly signature -> second withdraw with the next key -> restore -> close.
+// Expected values come from the chain (balances, the root in the vault account, the program's own
+// error from program/src/instructions/advance.rs, the loader's authority field) and from
+// WinterWallet's fixture (signer/test/fixture.test.ts runs in the same command).
+// PLANT=flip|nosave plants a bug for the saved RED run; never set by default.
+// PRACTICE_RPC=<local validator URL> is a $0 rehearsal that skips the devnet lock; never saved as proof.
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { Connection, Keypair, PublicKey, Transaction, type TransactionInstruction } from "@solana/web3.js";
+import {
+  CLOSED_ROOT,
+  WALLET_ACCOUNT_LEN,
+  createAdvanceInstruction,
+  createWithdrawInstruction,
+  withComputeBudget,
+} from "../../vendor/winterwallet/sdk/ts/src/index.ts";
+import { findPosition, generateMnemonic, root, sign, verify } from "qwallet-signer";
+import { DEVNET_PROGRAM_ID, Vault, connectDevnet, signOnce, toHex, vaultKeys, waitLanded, type Storage } from "../src/index.ts";
+import { JsonFileStorage, initSigner } from "../src/node.ts";
+import clusters from "../../clusters.json" with { type: "json" };
+
+const PLANT = process.env.PLANT ?? "";
+const WINTERWALLET_PROGRAM_ID = DEVNET_PROGRAM_ID; // clusters.json devnet programId
+// QW_DEVNET_FEE_PAYER: the key file of a throwaway devnet fee payer (in practice, funded by an airdrop on the local validator).
+const FEE_PAYER = process.env.QW_DEVNET_FEE_PAYER ?? "";
+if (!FEE_PAYER) throw new Error("set QW_DEVNET_FEE_PAYER to the throwaway devnet fee payer's key file (README.md)");
+const LOADER = new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111");
+const TX_LIMIT = 1232; // bytes: Solana's packet data limit for one transaction
+const DEPOSIT = 10_000_000n; // 0.01 SOL
+const WITHDRAW_1 = 2_000_000n; // above the 890,880-lamport minimum for a new receiver account
+// Advance is instruction 2 after the two compute-budget instructions; advance.rs verify_signature's error.
+const REFUSED = { InstructionError: [2, "MissingRequiredSignature"] };
+// Devnet's Agave 4.5 adds a debug field `stacks: []` to a transaction error (the local 4.4 validator does not). Only that field is
+// dropped before the exact comparison; every other field must still equal REFUSED exactly.
+const withoutStacks = (err: unknown) => {
+  if (!err || typeof err !== "object" || !("stacks" in err)) return err;
+  const { stacks, ...rest } = err as Record<string, unknown>;
+  expect(stacks).toEqual([]);
+  return rest;
+};
+
+initSigner();
+if (process.env.PRACTICE_RPC && !/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(process.env.PRACTICE_RPC)) {
+  throw new Error("PRACTICE_RPC must be a local validator; anything else goes through the devnet lock");
+}
+const connection = process.env.PRACTICE_RPC
+  ? new Connection(process.env.PRACTICE_RPC, "confirmed")
+  : await connectDevnet();
+const payer = Keypair.fromSecretKey(Uint8Array.from(JSON.parse(readFileSync(FEE_PAYER, "utf8"))));
+const mnemonic = generateMnemonic(crypto.getRandomValues(new Uint8Array(32)));
+const statePath = join(mkdtempSync(join(tmpdir(), "qwallet-proof-")), "keys.json");
+const file = new JsonFileStorage(statePath);
+const storage: Storage = PLANT === "nosave" ? { get: (k) => file.get(k), set: async () => {} } : file;
+
+const signedAt: number[] = [];
+// Devnet's keys: keyWallet 0 (clusters.json), the first vault (0).
+const signer = {
+  root,
+  findPosition,
+  verify,
+  sign(m: string, w: number, v: number, p: number, digest: Uint8Array) {
+    signedAt.push(p);
+    const signature = sign(m, w, v, p, digest);
+    if (PLANT === "flip") signature[0] ^= 1;
+    return signature;
+  },
+};
+const vault = new Vault({ connection, payer, storage, signer, mnemonic, network: clusters.devnet });
+const storeKey = vault.storeKey;
+
+// Every send the wallet makes passes here. (i) reads the storage file from disk at that moment.
+const sends: { position: number | null; markOnDisk: boolean; size: number; winternitz: string; raw: Buffer }[] = [];
+let dropNextSend = false; // the network fails before the transaction goes out
+let inFlight: ((tx: Transaction) => Promise<void>) | null = null; // someone who sees the transaction before it lands
+const realSend = connection.sendRawTransaction.bind(connection);
+connection.sendRawTransaction = async (raw, options) => {
+  const tx = Transaction.from(raw);
+  const ix = tx.instructions.find((i) => i.programId.equals(WINTERWALLET_PROGRAM_ID));
+  if (!ix) return realSend(raw, options); // the deposit: an ordinary transfer
+  const winternitz = toHex(ix.data.subarray(1, 769));
+  const onDisk = JSON.parse(readFileSync(statePath, "utf8"))[storeKey];
+  sends.push({
+    position: onDisk?.pending?.position ?? null,
+    markOnDisk: onDisk?.pending?.signature === winternitz && onDisk.next === onDisk.pending.position + 1,
+    size: raw.length,
+    winternitz,
+    raw: Buffer.from(raw),
+  });
+  if (dropNextSend) {
+    dropNextSend = false;
+    throw new Error("planned network failure before the send");
+  }
+  if (inFlight) {
+    const attack = inFlight;
+    inFlight = null;
+    await attack(tx);
+  }
+  return realSend(raw, options);
+};
+
+function winterwalletIx(tx: Transaction): TransactionInstruction {
+  const ix = tx.instructions.find((i) => i.programId.equals(WINTERWALLET_PROGRAM_ID));
+  if (!ix) throw new Error("no WinterWallet instruction in the transaction");
+  return ix;
+}
+// program/src/state.rs: id [0..32], root [32..64], bump [64].
+async function rootOnChain(): Promise<string | null> {
+  const info = await connection.getAccountInfo(vault.address);
+  return info ? toHex(info.data.subarray(32, 64)) : null;
+}
+const keyRoot = (p: number) => toHex(root(mnemonic, 0, 0, p));
+// The same seed words on a new device (or after a reinstall): empty storage.
+function onNewDevice(): Vault {
+  const memory = new Map<string, unknown>();
+  const storage: Storage = { get: async (k) => memory.get(k) ?? null, set: async (k, v) => void memory.set(k, v) };
+  return new Vault({ connection, payer, signer, mnemonic, storage, network: clusters.devnet });
+}
+const lamportsOf = async (k: PublicKey) => BigInt(await connection.getBalance(k));
+// An outsider's send: no preflight, so the chain itself rules on it.
+async function sendAsOutsider(instructions: TransactionInstruction[]) {
+  // The public devnet drops some transactions when busy (7 Dec 2026: the replay expired unlanded). A dropped transaction cannot land
+  // after its blockhash expires, so it is built again with a fresh blockhash, at most 3 times; whatever lands is what the chain ruled.
+  for (let attempt = 1; ; attempt++) {
+    const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash();
+    const tx = new Transaction({ feePayer: payer.publicKey, blockhash, lastValidBlockHeight }).add(...instructions);
+    tx.sign(payer);
+    const txid = await realSend(tx.serialize(), { skipPreflight: true });
+    try {
+      return { txid, err: await waitLanded(connection, txid, lastValidBlockHeight) };
+    } catch (e) {
+      if (attempt === 3 || !/expired before it landed/.test(String(e))) throw e;
+      console.log(`outsider tx ${txid} expired unlanded; built again (try ${attempt + 1} of 3)`);
+    }
+  }
+}
+const landedTx: Record<string, string> = {};
+async function record(step: string, txid: string) {
+  landedTx[step] = txid;
+  console.log(`${step}: tx ${txid}`);
+}
+
+// Each chain step needs the one before it; after a failure the rest are skipped, not piled on.
+let broken = "";
+function step(name: string, fn: () => Promise<void>) {
+  it(name, async (ctx) => {
+    if (broken) ctx.skip(`an earlier step failed: ${broken}`);
+    try {
+      await fn();
+    } catch (e) {
+      broken = name;
+      throw e;
+    }
+  });
+}
+
+const payerStart = await lamportsOf(payer.publicKey);
+const receiver = Keypair.generate().publicKey; // a fresh address; only its public key is used
+console.log(
+  `${process.env.PRACTICE_RPC ? `PRACTICE on ${process.env.PRACTICE_RPC} (not devnet, not proof)` : `devnet, genesis ${await connection.getGenesisHash()}`}` +
+    `\nprogram ${WINTERWALLET_PROGRAM_ID.toBase58()}\nfee payer ${payer.publicKey.toBase58()} (${payerStart} lamports)` +
+    `\nvault ${vault.address.toBase58()}  receiver ${receiver.toBase58()}  PLANT=${PLANT || "none"}`,
+);
+
+describe("proof: vault on devnet, one-time keys, our immutable program", { timeout: 300_000 }, () => {
+  step("create: key 0 signs Initialize; the vault's root on chain is key 1's", async () => {
+    await record("create", await vault.create());
+    expect(await rootOnChain()).toBe(keyRoot(1));
+  });
+
+  step("deposit 0.01 SOL from the fee payer", async () => {
+    const before = await lamportsOf(vault.address);
+    await vault.deposit(DEPOSIT);
+    expect((await lamportsOf(vault.address)) - before).toBe(DEPOSIT);
+  });
+
+  step("spend 1 (key 1), first send lost: re-sent with the same signature; (a) receiver +exact; (b) root -> key 2", async () => {
+    const before = await lamportsOf(receiver);
+    dropNextSend = true;
+    await record("spend 1", await vault.withdraw(receiver, WITHDRAW_1));
+    expect((await lamportsOf(receiver)) - before).toBe(WITHDRAW_1);
+    expect(await rootOnChain()).toBe(keyRoot(2));
+    const tries = sends.filter((s) => s.position === 1);
+    expect(tries.length).toBe(2);
+    expect(tries[1].winternitz).toBe(tries[0].winternitz);
+    expect(signedAt.filter((p) => p === 1)).toEqual([1]);
+  });
+
+  step("(c) spend 1 replayed with a fresh blockhash: refused by the program (MissingRequiredSignature)", async () => {
+    const landed = sends.filter((s) => s.position === 1).at(-1)!;
+    const receiverBefore = await lamportsOf(receiver);
+    const { txid, err } = await sendAsOutsider(Transaction.from(landed.raw).instructions);
+    console.log(`replay: tx ${txid} err ${JSON.stringify(err)}`);
+    expect(withoutStacks(err)).toEqual(REFUSED);
+    expect(await lamportsOf(receiver)).toBe(receiverBefore); // the replay moved no money
+    expect(await rootOnChain()).toBe(keyRoot(2));
+  });
+
+  step("(e) our signer refuses a second, different message at used key 1", async () => {
+    const other = { kind: "withdraw", receiver: receiver.toBase58(), lamports: "1" } as const;
+    await expect(
+      signOnce(storage, storeKey, vaultKeys(signer, 0, 0), mnemonic, 1, new Uint8Array(32).fill(7), other, root(mnemonic, 0, 0, 2)),
+    ).rejects.toThrow(/already used/);
+    expect(signedAt.filter((p) => p === 1)).toEqual([1]);
+  });
+
+  step("spend 2 (key 2) = all the vault can send; one lamport more is refused before signing; (d) its signature on a changed amount or receiver is refused (MissingRequiredSignature); (a) (b)", async () => {
+    const rent = BigInt(await connection.getMinimumBalanceForRentExemption(WALLET_ACCOUNT_LEN));
+    const spendable = (await lamportsOf(vault.address)) - rent;
+    await expect(vault.withdraw(receiver, spendable + 1n)).rejects.toThrow(/at most/);
+    expect(signedAt).not.toContain(2);
+
+    const tampered: { what: string; txid: string; err: unknown }[] = [];
+    let rootDuringTamper: string | null = null;
+    inFlight = async (tx) => {
+      const ix = winterwalletIx(tx);
+      const signature = ix.data.subarray(1, 769);
+      const newRoot = ix.data.subarray(769, 801);
+      const changed = {
+        amount: createWithdrawInstruction(WINTERWALLET_PROGRAM_ID, vault.address, receiver, spendable - 1n),
+        receiver: createWithdrawInstruction(WINTERWALLET_PROGRAM_ID, vault.address, Keypair.generate().publicKey, spendable),
+      };
+      for (const [what, inner] of Object.entries(changed)) {
+        const sent = await sendAsOutsider(withComputeBudget([createAdvanceInstruction(WINTERWALLET_PROGRAM_ID, vault.address, signature, newRoot, [inner])]));
+        tampered.push({ what, ...sent });
+        console.log(`tampered ${what}: tx ${sent.txid} err ${JSON.stringify(sent.err)}`);
+      }
+      rootDuringTamper = await rootOnChain();
+    };
+    const before = await lamportsOf(receiver);
+    await record("spend 2", await vault.withdraw(receiver, spendable));
+    expect(tampered.map((t) => [t.what, withoutStacks(t.err)])).toEqual([
+      ["amount", REFUSED],
+      ["receiver", REFUSED],
+    ]);
+    expect(rootDuringTamper).toBe(keyRoot(2)); // refused on the signature: the key was still unspent
+    expect((await lamportsOf(receiver)) - before).toBe(spendable);
+    expect(await rootOnChain()).toBe(keyRoot(3));
+    expect(await lamportsOf(vault.address)).toBe(rent);
+  });
+
+  step("restore on a new device: the walk from the on-chain root finds key 3 (keys 0-2 signed)", async () => {
+    expect(await onNewDevice().restore()).toBe(3);
+  });
+
+  step("close (key 3): every lamport above the account's rent goes to the fee payer; the account stays, the program's, closed for ever (closed root, rent only); a new device with the same seed words cannot re-create it (its keys are spent)", async () => {
+    const rent = BigInt(await connection.getMinimumBalanceForRentExemption(WALLET_ACCOUNT_LEN));
+    const inVault = await lamportsOf(vault.address);
+    const before = await lamportsOf(payer.publicKey);
+    await record("close", await vault.close(payer.publicKey));
+    const closed = await connection.getAccountInfo(vault.address);
+    expect(closed!.owner.equals(WINTERWALLET_PROGRAM_ID)).toBe(true);
+    expect(BigInt(closed!.lamports)).toBe(rent);
+    expect(toHex(closed!.data.subarray(0, 32))).toBe(toHex(vault.id));
+    expect(await rootOnChain()).toBe(toHex(CLOSED_ROOT));
+    const tx = await connection.getTransaction(landedTx.close, { commitment: "confirmed", maxSupportedTransactionVersion: 0 });
+    expect((await lamportsOf(payer.publicKey)) - before).toBe(inVault - rent - BigInt(tx!.meta!.fee));
+    await expect(onNewDevice().create()).rejects.toThrow(/used before/);
+  });
+
+  step("(f) every send <= 1232 bytes, compute units recorded; (i) every send found its 'key used' mark on disk; each key signed once", async () => {
+    console.log("step     | bytes (on chain) | compute units | fee (lamports)");
+    for (const [name, txid] of Object.entries(landedTx)) {
+      const tx = await connection.getTransaction(txid, { commitment: "confirmed", maxSupportedTransactionVersion: 0 });
+      const bytes = 1 + 64 * tx!.transaction.signatures.length + tx!.transaction.message.serialize().length;
+      console.log(`${name.padEnd(8)} | ${bytes} | ${tx!.meta!.computeUnitsConsumed} | ${tx!.meta!.fee}`);
+      expect(bytes).toBeLessThanOrEqual(TX_LIMIT);
+    }
+    for (const s of sends) {
+      expect(s.size).toBeLessThanOrEqual(TX_LIMIT);
+      expect(s.markOnDisk).toBe(true);
+    }
+    expect(sends.map((s) => s.position)).toEqual([0, 1, 1, 2, 3]);
+    expect(signedAt).toEqual([0, 1, 2, 3]);
+    const spent = payerStart - (await lamportsOf(payer.publicKey));
+    console.log(`fee payer spent ${spent} lamports (${Number(spent) / 1e9} SOL): ${DEPOSIT} now at the receiver, the rest fees and the closed account's rent`);
+  });
+
+  it("(g) our program's upgrade authority is none on chain", async () => {
+    const program = await connection.getAccountInfo(WINTERWALLET_PROGRAM_ID);
+    expect(program?.owner.equals(LOADER) && program.executable).toBe(true);
+    // UpgradeableLoaderState (bincode): Program = u32 2 + programdata address; ProgramData = u32 3 + u64 slot + Option<Pubkey>.
+    expect(program!.data.readUInt32LE(0)).toBe(2);
+    const programData = await connection.getAccountInfo(new PublicKey(program!.data.subarray(4, 36)));
+    expect(programData!.data.readUInt32LE(0)).toBe(3);
+    const authority = programData!.data[12] === 0 ? "none" : new PublicKey(programData!.data.subarray(13, 45)).toBase58();
+    console.log(`upgrade authority of ${WINTERWALLET_PROGRAM_ID.toBase58()}: ${authority}`);
+    expect(authority).toBe("none");
+  });
+});

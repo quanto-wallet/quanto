@@ -1,0 +1,72 @@
+{
+  "advance_digest": "df86ec9f0d9077bdd6b15eaf8e00722c62ef3a70f4323c8b6e120c8b8802c068",
+  "advance_instruction_accounts": [
+    {
+      "is_signer": false,
+      "is_writable": true,
+      "pubkey": "3RGzodiyjCn4g13JjCUim3xSxc31CXTQZwvzd4vA6wJP"
+    },
+    {
+      "is_signer": false,
+      "is_writable": false,
+      "pubkey": "BKrqz732uS2yjqPqu8wAQicmpXBW88e9FG5XyjvJS4gh"
+    },
+    {
+      "is_signer": false,
+      "is_writable": true,
+      "pubkey": "3RGzodiyjCn4g13JjCUim3xSxc31CXTQZwvzd4vA6wJP"
+    },
+    {
+      "is_signer": false,
+      "is_writable": true,
+      "pubkey": "CktRuQ2mttgRGkXJtyksdKHjUdc2C4TgDzyB98oEzy8"
+    }
+  ],
+  "advance_instruction_data_len": 806,
+  "advance_instruction_data_sha256": "5634a84abcd163f937548471b25faa255eb6bcf514429d32089ca50481472921",
+  "current_root": "0202020202020202020202020202020202020202020202020202020202020202",
+  "legacy_transaction_size": 1096,
+  "name": "advance_close_v1",
+  "new_root": "0404040404040404040404040404040404040404040404040404040404040404",
+  "passthrough_accounts": [
+    {
+      "is_signer": false,
+      "is_writable": false,
+      "pubkey": "BKrqz732uS2yjqPqu8wAQicmpXBW88e9FG5XyjvJS4gh"
+    },
+    {
+      "is_signer": false,
+      "is_writable": true,
+      "pubkey": "3RGzodiyjCn4g13JjCUim3xSxc31CXTQZwvzd4vA6wJP"
+    },
+    {
+      "is_signer": false,
+      "is_writable": true,
+      "pubkey": "CktRuQ2mttgRGkXJtyksdKHjUdc2C4TgDzyB98oEzy8"
+    }
+  ],
+  "payer": "cGfHiC6Kgg3FpFZvgwGcswsCRtp4aBP2fzuXRQPizuN",
+  "payload": "0102010003",
+  "program_id": "BKrqz732uS2yjqPqu8wAQicmpXBW88e9FG5XyjvJS4gh",
+  "receiver": "CktRuQ2mttgRGkXJtyksdKHjUdc2C4TgDzyB98oEzy8",
+  "signed_accounts": [
+    {
+      "is_signer": false,
+      "is_writable": false,
+      "pubkey": "BKrqz732uS2yjqPqu8wAQicmpXBW88e9FG5XyjvJS4gh"
+    },
+    {
+      "is_signer": false,
+      "is_writable": true,
+      "pubkey": "3RGzodiyjCn4g13JjCUim3xSxc31CXTQZwvzd4vA6wJP"
+    },
+    {
+      "is_signer": false,
+      "is_writable": true,
+      "pubkey": "CktRuQ2mttgRGkXJtyksdKHjUdc2C4TgDzyB98oEzy8"
+    }
+  ],
+  "wallet_bump": 255,
+  "wallet_id": "0101010101010101010101010101010101010101010101010101010101010101",
+  "wallet_pda": "3RGzodiyjCn4g13JjCUim3xSxc31CXTQZwvzd4vA6wJP"
+}
