@@ -1,0 +1,22 @@
+# Rebuild the program from this commit in Docker (scripts/verify-build.sh, scripts/verify-build.Dockerfile) and print its
+# sha256 next to clusters.json program.soSha256 and the bytes deployed on mainnet. The job fails if they differ.
+# No secrets, no deploy, no writes anywhere: mainnet is only read (two getAccountInfo calls to the public RPC).
+name: verify-build
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rebuild the program and compare it with clusters.json and mainnet
+        run: scripts/verify-build.sh
