@@ -35,3 +35,72 @@
 | Retired | it has the proven Critical and is immutable, so it cannot be fixed: retired 7 Dec 2026; nothing new points at it. |
 
 The authors' live devnet program (`winter5v...`) is 23,536 bytes, so it is not the same build as the pinned source (ours: 21,424).
+
+## The offline cold vault: the request and response format (version 1)
+A cold vault keeps its seed words on a computer that is never online (the offline side). An online device holds only the
+vault's address (a watch-only vault) and an ordinary fee payer (the online side). The program is the same; nothing on chain
+tells a cold vault from any other. Code: `core/src/cold.ts`; tests: `core/test/cold.test.ts` and the core proof.
+
+**One format, two forms.** Each message is one JSON object. The text form is that JSON on one line (`coldText`: paste it,
+save it, or show it as a QR code); the `.json` form is the same JSON indented (`coldJson`). Both read back with
+`parseColdRequest` / `parseColdResponse`, which refuse anything else: another `format`, another `version` (a newer one says
+so), a missing or unknown field, or a value of the wrong shape. Addresses are base58, bytes are lowercase hex, lamports
+are a decimal string.
+
+**The request** (online to offline; `coldRequest` reads the vault at finalized and runs the same checks as a vault send
+before it is made: the receiver can take it, the amount is above 0 and at most the balance minus the rent):
+
+| Field | What |
+|---|---|
+| `format`, `version` | `"quanto-cold-request"`, `1` |
+| `network`, `programId` | the network's name and program id (`clusters.json`) |
+| `vault`, `vaultId` | the vault's address, and its id (key 0's root, as the vault account holds it); the address must be the program's address for the id |
+| `currentRoot` | the vault's root on chain when the request was made: the root of the key that signs |
+| `spend` | `{ "kind": "withdraw", "receiver", "lamports" }` or `{ "kind": "close", "receiver" }` (send all; the account stays, closed) |
+| `feePayer` | the key that pays the fee and sends |
+| `accounts` | every account of the Advance after the vault, in order, as `{ "address", "signer", "writable" }`: the flags the signature covers (F-05) |
+| `payload` | the Advance's payload: the inner Withdraw or Close |
+
+`accounts` and `payload` must be exactly the ones `spend` and `feePayer` give; a request where they differ was changed after
+it was made and is refused. So what the offline side shows from the request (the spend and the fee payer) is what it signs.
+The fee payer is in the signed message only when it is one of the accounts (a send to the fee payer itself: signed as a signer
+and writable); otherwise the signature is the same whoever pays, and the online side still sends only with the request's fee payer.
+
+**Signing offline** (`coldSign`; it needs nothing from the network beyond the request): the request's network and program
+must be the offline side's, and its vault id must be these seed words' vault. The key that signs is found from `currentRoot`
+(the key whose root it is); the next root is computed from the seed words; the digest is rebuilt from the request (program id,
+vault id, current root, new root, accounts with their flags, payload) and signed once with the vault's one-time rule, kept in
+the offline side's own storage. The same spend asked again gets its saved signature back. A key that signed a spend refuses any
+different one, before or after that spend lands, and nothing is signed. A request whose current root is a later key's tells the
+offline side that the earlier signed spends have landed.
+
+**The response** (offline to online):
+
+| Field | What |
+|---|---|
+| `format`, `version` | `"quanto-cold-response"`, `1` |
+| `network`, `programId`, `vault`, `vaultId`, `currentRoot`, `spend`, `feePayer` | the request's |
+| `position` | the key that signed (1 or later) |
+| `newRoot` | the next key's root: the vault's root once the spend lands |
+| `digest` | the SHA-256 digest that was signed |
+| `signature` | the 768-byte one-time signature |
+
+**Sending online** (`coldApply`): the response must carry the online side's own request's network, program, vault, vault
+id, current root, spend and fee payer; the digest the online side rebuilds from its own request and the response's new root
+must equal the response's; the signature must verify against the current root; the new root must not be the current root or
+the closed marker; and the vault must still be at the request's root. Only then does the fee payer send it, with a fresh
+blockhash on each try and the same signature (the signature does not cover the blockhash, so a signed spend never expires; it
+can no longer land only once the vault has moved to another key). It returns once final; sending the same pair again after it
+landed returns at once.
+
+**The vault's setup (cold Initialize)**: `coldInitialize` on the offline side signs key 0's Initialize message (program id
+and key 1's root) once, and returns a response with `spend` `{ "kind": "create" }`, `position` 0, `currentRoot` = the vault id
+and `feePayer` null (any key may pay for it). `coldSetup` on the online side checks it (the digest is the program's Initialize
+message for its new root, and the signature verifies against the vault id), then pays the fee and the account's rent and sends
+it. `coldDeposit` pays SOL into the vault only while it is set up and open on chain.
+
+**Proof**: the core proof (`npm run proof`) runs the cold flow after the vault flow, with other new seed words and the offline
+side's own storage: setup, deposit, a withdraw, its replay refused by the program (MissingRequiredSignature), a signature with
+one byte changed refused online and by the program, then send all to the fee payer (the fee payer signed as one of the
+accounts). Real devnet, 8 Dec 2026, against `FZQ3...`: GREEN 22 of 22, cold vault `Cw1CmLLaTHGEc7oeSAmaPFSHDXQ2qMvynHhsrUCso5cf`
+(6 transactions: setup, deposit, spend 1, the refused replay, the refused changed signature, spend 2; left closed with its rent).

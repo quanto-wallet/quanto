@@ -1,0 +1,19 @@
+{
+  "name": "quanto-offline",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "buffer": "6.0.3",
+    "lean-qr": "2.7.4",
+    "qwallet-core": "*",
+    "qwallet-signer": "*",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.2",
+    "@solana/web3.js": "1.98.4",
+    "esbuild": "0.28.2",
+    "jsqr": "1.4.0"
+  }
+}

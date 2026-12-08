@@ -50,7 +50,7 @@ Good to know (Mainnet beta)
 1. Keep only a small fee balance in the Wallet account; the vault's protection does not depend on it. The Wallet is an ordinary Solana account that pays the fees, so only that balance is at risk, not the vault.
 2. Keep your savings in the vault. Money sent out of it to a normal address is under ordinary keys again the moment it lands.
 3. Strength is about 88 bits against a quantum attacker (176-bit digest, chosen to fit a transaction). Not a NIST-standard scheme.
-4. Use your seed words on one device at a time. Each key signs once and the wallet enforces this, but two devices at once could sign two different things with one key, which can lose the funds.
+4. Use your seed words on one device at a time. Each key signs once and the wallet enforces this, but two devices at once could sign two different things with one key, which can lose the funds. With a cold vault, send each signed spend before you sign anything on another computer.
 
 Nobody, including us, can bring back a lost recovery phrase or password.
 

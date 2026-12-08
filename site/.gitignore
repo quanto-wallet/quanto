@@ -2,8 +2,11 @@ dist/
 dist-mainnet/
 .astro/
 public/2048bit-extension.zip
+public/quanto-offline.html
 test-results/
 playwright-report/
 public/coin.json
 public/2048bit-icon-1024.png
 public/screens/
+.wrangler/
+.dev.vars*

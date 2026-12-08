@@ -10,6 +10,7 @@ import Footer from '../components/Footer.astro';
 import LivePanel from '../components/LivePanel.astro';
 import { BRAND, DESCRIPTOR } from '../brand';
 import { LIMITS, LIMITS_TITLE, MAINNET_LIMITS, TRUE_SENTENCE } from '../honest';
+import { OFFLINE, OFFLINE_NAME } from '../offline';
 import { TILE_SVG } from '../tile';
 import { PROMPT, VERIFY, askLink } from '../verify';
 import { SCREENS } from '../../scripts/screens.mjs';
@@ -42,6 +43,38 @@ const shots = await Promise.all(
 const SPARK = 'M12 1c.6 5.4 2.6 8.4 11 11-8.4 2.6-10.4 5.6-11 11-.6-5.4-2.6-8.4-11-11 8.4-2.6 10.4-5.6 11-11z';
 // The "opens in a new tab" arrow.
 const OUT = 'M8 16 16 8M9.5 8H16v6.5';
+// The download icon: an arrow that drops into a tray, then a check (site.css .dl).
+const DOWNLOAD =
+  '<path class="tray" d="M4.5 14v3.5a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V14" />' +
+  '<g class="arrow"><path d="M12 4v10" /><path d="M7.5 9.5 12 14l4.5-4.5" /></g>' +
+  '<path class="tick" d="M8 11.5l3 3 5.5-6" pathLength="1" />';
+// "Spend from cold": the four steps, where each happens (online in the extension, carried over, offline in Quanto
+// Offline), and an icon for each (a request, a USB stick, a pen, a paper plane).
+const FLOW = [
+  {
+    where: 'Online · the extension', kind: 'on', title: 'Prepare',
+    text: 'In the extension, Prepare spend: who gets it and how much. It gives you the request to sign.',
+    icon: 'M14 3.5H7.5A1.5 1.5 0 0 0 6 5v14a1.5 1.5 0 0 0 1.5 1.5h9A1.5 1.5 0 0 0 18 19V7.5zM14 3.5v4h4M9 12h6M9 15.5h4',
+  },
+  {
+    where: 'USB stick or copied text', kind: 'carry', title: 'Carry it over',
+    text: 'Take the request to the offline computer: a file on a USB stick, or copied text.',
+    icon: 'M8 10.5h8v8.5a1.5 1.5 0 0 1-1.5 1.5h-5A1.5 1.5 0 0 1 8 19zM9.5 10.5V4h5v6.5M11 7h.01M13 7h.01',
+  },
+  {
+    where: `Offline · ${OFFLINE_NAME}`, kind: 'off', title: 'Sign',
+    text: `${OFFLINE_NAME} shows what will be sent, to whom, and who pays the fee. Check it, then press Sign.`,
+    icon: 'M4 20.5h16M14.5 4.5l4 4L9 18H5v-4z',
+  },
+  {
+    where: 'Online · the extension', kind: 'on', title: 'Carry back and send',
+    text: 'Bring the signature back and import it in the extension, which sends it at once. Your Wallet pays the fee.',
+    icon: 'M20.5 3.5 10 14M20.5 3.5 14 20.5l-4-6.5-6.5-4z',
+  },
+];
+const offlineKb = Math.round(OFFLINE.size / 1024);
+// The offline file's sha256 in eight groups of eight, so it reads (and compares) in pieces; it copies whole.
+const shaGroups = OFFLINE.sha256.match(/.{8}/g)!;
 ---
 <!doctype html>
 <html lang="en">
@@ -95,12 +128,8 @@ const OUT = 'M8 16 16 8M9.5 8H16v6.5';
             </p>
             <div class="actions">
               {zipReady ? (
-                <a class="btn primary" href="/2048bit-extension.zip" download>
-                  <svg class="ic dl" viewBox="0 0 24 24" aria-hidden="true">
-                    <path class="tray" d="M4.5 14v3.5a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V14" />
-                    <g class="arrow"><path d="M12 4v10" /><path d="M7.5 9.5 12 14l4.5-4.5" /></g>
-                    <path class="tick" d="M8 11.5l3 3 5.5-6" pathLength="1" />
-                  </svg>
+                <a class="btn primary dl-btn" href="/2048bit-extension.zip" download data-said="Download started. Next: the four install steps below.">
+                  <svg class="ic dl" viewBox="0 0 24 24" aria-hidden="true" set:html={DOWNLOAD} />
                   Get the extension <span class="btn-net">({NET.shown})</span>
                 </a>
               ) : (
@@ -141,6 +170,75 @@ const OUT = 'M8 16 16 8M9.5 8H16v6.5';
               <h3>Move on</h3>
               <p>Then the vault moves on to the next key. Your device marks a key used before its signature leaves, and an old signature is refused on chain.</p>
             </li>
+          </ol>
+        </div>
+      </section>
+
+      {/* Two ways to keep it: the extension alone, or a cold vault whose recovery phrase lives in Quanto Offline on a
+          computer that stays offline (the offline file, built by this site's build from offline/ and served byte for byte). */}
+      <section id="keep" class="section" aria-labelledby="keep-title">
+        <div class="wrap wide">
+          <h2 id="keep-title" data-reveal>Two ways to keep it</h2>
+          <p class="intro" data-reveal>Either way, every spend is signed with a new one-time key. What changes is where the recovery phrase lives.</p>
+          <ul class="cards two ways">
+            <li class="card way" data-reveal>
+              <span class="tile" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="3" /><path d="M3 9h18M6.5 6.75h.01M9 6.75h.01" /></svg></span>
+              <h3>In your browser</h3>
+              <p class="how">Install the extension in Chrome, make a vault, and spend from it right there.</p>
+              <p class="more">The recovery phrase stays in the extension, encrypted with your password.</p>
+              {zipReady ? (
+                <a class="btn lilac dl-btn" href="/2048bit-extension.zip" download data-said="Download started. Next: the four install steps below.">
+                  <svg class="ic dl" viewBox="0 0 24 24" aria-hidden="true" set:html={DOWNLOAD} />
+                  Get the extension
+                </a>
+              ) : (
+                <a class="btn quiet" href="#install">How to install</a>
+              )}
+              {zipReady && <p class="hint">For Chrome · v{extension.version} · {zipKb} KB</p>}
+              <p class="dl-note" role="status"></p>
+            </li>
+            <li class="card way cold" data-reveal>
+              <span class="tile" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24"><path d="M12 2.5v19M3.8 7.25l16.4 9.5M3.8 16.75l16.4-9.5M9.5 4 12 6.5 14.5 4M9.5 20l2.5-2.5 2.5 2.5M4.2 10.6l3.4.9-.9 3.4M19.8 13.4l-3.4-.9.9-3.4M6.7 9.1l-.9 3.4M17.3 14.9l.9-3.4" /></svg></span>
+              <h3>Offline cold vault</h3>
+              <p class="how">Open {OFFLINE_NAME} on a computer that stays offline; the extension only watches the vault and sends what you sign there.</p>
+              <p class="more">The recovery phrase stays on that computer, in one HTML file that makes no network requests.</p>
+              <a class="btn lilac dl-btn" href={OFFLINE.path} download={OFFLINE.file} data-said="Download started. Open it in Chrome or Chromium on your offline computer.">
+                <svg class="ic dl" viewBox="0 0 24 24" aria-hidden="true" set:html={DOWNLOAD} />
+                Download {OFFLINE_NAME}
+              </a>
+              <p class="hint">One HTML file · v{extension.version} · {offlineKb} KB · for Chrome or Chromium</p>
+              {!NET.mainnet && <p class="net-hint">It opens on Mainnet beta: choose Devnet on its vault screen to use it with this devnet extension.</p>}
+              <p class="dl-note" role="status"></p>
+              <div class="sha-row">
+                <span class="sha-label">sha256</span>
+                <span class="sha">{shaGroups.map((g) => <span>{g}</span>)}</span>
+                <CopyButton name={`sha256 of ${OFFLINE_NAME}`} text={OFFLINE.sha256} />
+              </div>
+              <p class="check">Check the download: <strong>{OFFLINE.check}</strong> prints the same.</p>
+            </li>
+          </ul>
+        </div>
+      </section>
+
+      {/* Spend from cold: the four steps, one row on a wide screen (an arrow from each to the next), a column on a phone. */}
+      <section id="cold" class="section" aria-labelledby="cold-title">
+        <div class="wrap wide">
+          <h2 id="cold-title" data-reveal>Spend from cold</h2>
+          <p class="intro" data-reveal>The recovery phrase stays on the offline computer. Only the request and its signature travel between the two.</p>
+          <ol class="cards flow">
+            {FLOW.map((step, i) => (
+              <li class="card" data-reveal>
+                <div class="step-top">
+                  <span class="tile" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24"><path d={step.icon} /></svg></span>
+                  <span class:list={['where', step.kind]}>{step.where}</span>
+                </div>
+                <h3><span class="n">{i + 1}.</span> {step.title}</h3>
+                <p>{step.text}</p>
+                {i < FLOW.length - 1 && (
+                  <span class="hop" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6" /></svg></span>
+                )}
+              </li>
+            ))}
           </ol>
         </div>
       </section>
@@ -262,21 +360,23 @@ const OUT = 'M8 16 16 8M9.5 8H16v6.5';
         });
       }
 
-      // Download: the arrow drops into the tray, then a check. The link still downloads as usual.
-      const download = document.querySelector<HTMLAnchorElement>('.hero .btn.primary[href]');
-      const note = document.querySelector<HTMLElement>('.hero .dl-note')!;
-      let reset = 0;
-      download?.addEventListener('click', () => {
-        download.classList.remove('is-done', 'is-back');
-        void download.offsetWidth; // restart the animation on a second click
-        download.classList.add('is-done');
-        note.textContent = 'Download started. Next: the four install steps below.';
-        clearTimeout(reset);
-        reset = window.setTimeout(() => download.classList.replace('is-done', 'is-back'), 2600);
-      });
-      download?.addEventListener('animationend', (e) => {
-        if (e.animationName === 'arrow-in') download.classList.remove('is-back');
-      });
+      // Download (the extension in the hero, Quanto Offline in "Two ways to keep it"): the arrow drops into the tray, then
+      // a check, and the note beside the button says what is next. The link still downloads as usual.
+      for (const download of document.querySelectorAll<HTMLAnchorElement>('a.dl-btn[href]')) {
+        const note = download.closest('.hero, .way')!.querySelector<HTMLElement>('.dl-note')!;
+        let reset = 0;
+        download.addEventListener('click', () => {
+          download.classList.remove('is-done', 'is-back');
+          void download.offsetWidth; // restart the animation on a second click
+          download.classList.add('is-done');
+          note.textContent = download.dataset.said ?? '';
+          clearTimeout(reset);
+          reset = window.setTimeout(() => download.classList.replace('is-done', 'is-back'), 2600);
+        });
+        download.addEventListener('animationend', (e) => {
+          if (e.animationName === 'arrow-in') download.classList.remove('is-back');
+        });
+      }
 
       // Copy: the two sheets fold into a check and "Copy" slides up to "Copied".
       const said = document.createElement('p');

@@ -34,6 +34,18 @@ export interface BuildEnv {
 
 export const LOCAL_RPC = /^http:\/\/(127\.0\.0\.1|localhost):\d+$/;
 
+type Facts = Pick<(typeof clusters)["devnet"], "rpc" | "genesisHash" | "programId" | "explorerCluster" | "label" | "keyWallet">;
+
+/** The fields of clusters.json the extension's code reads: each network's facts (pickCluster below; the core's devnet.ts) and the
+ *  program build (lib/wallet.ts, the program check). The build hands the bundle only these (wxt.config.ts), so nothing else in that
+ *  file, such as its internal note, ships in the extension. */
+export function bundledClusters(c: { devnet: Facts; mainnet: Facts; program: { soSha256: string; soLen: number } }, built: "devnet" | "mainnet" = "devnet") {
+  const facts = ({ rpc, genesisHash, programId, explorerCluster, label, keyWallet }: Facts): Facts => ({ rpc, genesisHash, programId, explorerCluster, label, keyWallet });
+  // A mainnet build never shows devnet's label ("Experimental, devnet only."), so it does not carry it.
+  const devnet = built === "mainnet" ? { ...facts(c.devnet), label: "" } : facts(c.devnet);
+  return { devnet, mainnet: facts(c.mainnet), program: { soSha256: c.program.soSha256, soLen: c.program.soLen } };
+}
+
 export function pickCluster(env: BuildEnv): Cluster {
   const name = env.network || "devnet";
   if (name !== "devnet" && name !== "mainnet") throw new Error(`WXT_NETWORK must be devnet or mainnet, not "${name}"`);

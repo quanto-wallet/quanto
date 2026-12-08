@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chainStatus, clusters, rpc, STATUS_WORDS } from './chain';
+import { OFFLINE_PATH, cspOf, freshOffline } from './offline';
 
 const root = new URL('../../', import.meta.url);
 const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim();
@@ -48,6 +49,12 @@ const OURS: string = clusters.mainnet.programId;
 const PAGE_RPC = new URL(process.env.SITE_MAINNET_RPC || clusters.mainnet.rpc).origin;
 const TEST_RPC: string = clusters.mainnet.rpc;
 const dist = new URL('../dist-mainnet/', import.meta.url);
+// Quanto Offline (the offline cold vault's file, served at /quanto-offline.html) is one file for both networks: it has its
+// own Mainnet beta / Devnet switch, and it bundles library code (a Solana error message says "data size cap"; React names
+// the SVG attribute "cap-height"). The two word scans below read the site's own words in every other file; the offline
+// file is still scanned for everything else, it is the offline build's own bytes (the offline tests below), and offline/e2e
+// checks the words on each of its screens.
+const OFFLINE_FILE = 'quanto-offline.html';
 
 async function liveResult(page: Page) {
   const card = page.locator('.live');
@@ -77,7 +84,9 @@ test('no "Never said" phrase and no devnet anywhere in the built mainnet site; t
   expect(files.length).toBeGreaterThan(0);
   const decode = (s: string) => s.replace(/&#39;|&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&');
   let text = oneLine(files.map((f) => decode(readFileSync(`${f.parentPath}/${f.name}`, 'utf8'))).join('\n'));
-  expect(text, 'the mainnet site never mentions devnet (words, RPC, explorer links)').not.toMatch(/devnet/i);
+  expect(files.map((f) => f.name)).toContain(OFFLINE_FILE);
+  const own = oneLine(files.filter((f) => f.name !== OFFLINE_FILE).map((f) => decode(readFileSync(`${f.parentPath}/${f.name}`, 'utf8'))).join('\n'));
+  expect(own, 'the mainnet site never mentions devnet (words, RPC, explorer links)').not.toMatch(/devnet/i);
   expect(text).not.toMatch(/test SOL/i);
   for (const sentence of TRUE_SENTENCE.split(/(?<=\.) /)) expect(text).toContain(sentence);
   // DECISION.md's own limit words ("Not a NIST-standard scheme" says what it is NOT) are left out; everything else is checked.
@@ -128,8 +137,12 @@ test('"Good to know": the mainnet box of limits is headed "Good to know", as DEC
 test("the mainnet wording: no \"unaudited\", no audit line, no cap, no \"1 SOL\" and no \"independent review\" anywhere in the built mainnet site; its badges say \"Mainnet beta\"", async ({ page }) => {
   const files = readdirSync(dist, { recursive: true, withFileTypes: true }).filter((f) => f.isFile() && /\.(html|js|css|svg|txt|json)$/.test(f.name));
   expect(files.length).toBeGreaterThan(0);
-  const text = oneLine(files.map((f) => readFileSync(`${f.parentPath}/${f.name}`, 'utf8')).join('\n'));
+  expect(files.map((f) => f.name)).toContain(OFFLINE_FILE);
+  const read = (fs: typeof files) => oneLine(fs.map((f) => readFileSync(`${f.parentPath}/${f.name}`, 'utf8')).join('\n'));
+  const text = read(files.filter((f) => f.name !== OFFLINE_FILE));
   for (const gone of [/unaudited/i, /\baudit/i, /\bcap\b/i, /\b1 SOL\b/, /independent review/i]) expect(text).not.toMatch(gone);
+  const offline = read(files.filter((f) => f.name === OFFLINE_FILE));
+  for (const gone of [/unaudited/i, /\baudit/i, /\b1 SOL\b/, /independent review/i]) expect(offline, `${OFFLINE_FILE}: ${gone}`).not.toMatch(gone);
   await page.goto('/');
   await expect(page.locator('.hero .pill')).toHaveText('Mainnet beta');
   await expect(page.locator('#limits .beta-title')).toHaveText('Mainnet beta');
@@ -313,6 +326,39 @@ test("/verify.txt and /verify.json: the program id, its ProgramData address, upg
   expect(text).toMatch(/rather than assum/i);
   expect(text).toMatch(/each claim/i);
   expect(text).not.toMatch(PERSUADE);
+});
+
+// The two ways to keep it (the v0.1.4 plan, part D) in the claims: both modes, and Quanto Offline, the offline file this
+// site serves. Expected values come from the served file itself and a fresh `npm run offline`.
+test('/verify.txt and /verify.json: both ways to keep it ("In your browser", "Offline cold vault"), and the offline file: its address, size and sha256 equal the served file\'s, which is a fresh `npm run offline` byte for byte; its Content-Security-Policy is the one in the served file; each with a way to check it (shasum, the rebuild command, the file\'s own meta tag)', async ({ request }) => {
+  test.setTimeout(120_000);
+  const text = oneLine(await (await request.get('/verify.txt')).text());
+  const v = await (await request.get('/verify.json')).json();
+  const served = await (await request.get(OFFLINE_PATH)).body();
+  expect(sha256hex(served), 'the served offline file is not a fresh `npm run offline`').toBe(sha256hex(freshOffline()));
+  expect(v.modes.map((m: { name: string }) => m.name)).toEqual(['In your browser', 'Offline cold vault']);
+  expect(v.offline).toMatchObject({ url: `${SITE}${OFFLINE_PATH}`, size: served.length, sha256: sha256hex(served), csp: cspOf(served) });
+  expect(v.offline.check).toContain('shasum -a 256 quanto-offline.html');
+  expect(v.offline.rebuild).toContain('npm run offline');
+  for (const value of ['In your browser', 'Offline cold vault', `${SITE}${OFFLINE_PATH}`, `${served.length.toLocaleString('en')} bytes`, sha256hex(served), 'shasum -a 256 quanto-offline.html', 'npm run offline', cspOf(served)])
+    expect(text).toContain(value);
+  expect(text).not.toMatch(PERSUADE);
+});
+
+test('the mainnet site has "Two ways to keep it" with the offline download: the served file is a fresh `npm run offline` byte for byte and the sha256 shown is its own; /privacy covers Quanto Offline (no network requests)', async ({ page, request }) => {
+  test.setTimeout(120_000);
+  await page.goto('/');
+  const keep = page.locator('section#keep');
+  await expect(keep.getByRole('heading', { level: 2 })).toHaveText('Two ways to keep it');
+  await expect(keep.locator('.way').getByRole('heading', { level: 3 })).toHaveText(['In your browser', 'Offline cold vault']);
+  const dl = keep.getByRole('link', { name: 'Download Quanto Offline' });
+  await expect(dl).toHaveAttribute('href', OFFLINE_PATH);
+  const served = await (await request.get(OFFLINE_PATH)).body();
+  expect(sha256hex(served), 'the served offline file is not a fresh `npm run offline`').toBe(sha256hex(freshOffline()));
+  await expect(keep.locator('.sha')).toHaveText(sha256hex(served));
+  await expect(page.locator('section#cold ol.flow > li')).toHaveCount(4);
+  await page.goto('/privacy');
+  expect(oneLine(await page.locator('main .card').innerText())).toMatch(/Quanto Offline[^.]* makes no network requests/);
 });
 
 test('Verify with your AI: "Copy verification prompt" copies /verify.txt word for word with the copy animation; "Ask Claude" and "Ask ChatGPT" open a new tab (rel noreferrer) with that prompt, or with the short one that points to /verify.txt when the full one would make the link longer than 2,000 characters', async ({ page, context }) => {

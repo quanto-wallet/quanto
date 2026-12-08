@@ -47,6 +47,7 @@ sentence is shown only after step 6 is green. The authors' program is used only 
    scheme.
 5. Use your seed words on one device at a time. Each key signs once and the wallet enforces this, but two devices at once
    could sign two different things with one key, which can lose the funds.
+   With a cold vault, send each signed spend before you sign anything on another computer.
 
 ## 3. The smallest build that gives real protection (devnet only)
 1. Pin WinterWallet at 672fc678. Vendor its `sdk/ts`. Use `winterwallet-core` 0.1.0 unchanged for all signing.

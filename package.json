@@ -2,9 +2,11 @@
   "name": "qwallet",
   "private": true,
   "type": "module",
-  "workspaces": ["signer", "core", "extension"],
+  "workspaces": ["signer", "core", "extension", "offline"],
   "scripts": {
-    "check": "vitest run signer/test core/test design/test extension/test scripts/test store/",
-    "proof": "vitest run --reporter=verbose signer/test/fixture.test.ts core/proof"
+    "check": "(test -d extension/.wxt || (cd extension && wxt prepare)) && vitest run signer/test core/test design/test extension/test scripts/test store/ offline/test",
+    "proof": "vitest run --reporter=verbose signer/test/fixture.test.ts core/proof",
+    "offline": "node offline/build.mjs",
+    "offline:e2e": "node offline/build.mjs && playwright test -c offline/e2e/playwright.config.ts"
   }
 }

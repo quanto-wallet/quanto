@@ -20,7 +20,7 @@ export const LIMITS = [
   "Keep your savings in the vault. Money sent out of it to a normal address is under ordinary keys again the moment it lands.",
   "Check which program holds your vault. The live program can be changed by one ordinary key held by its authors, and whoever holds or breaks that key can take every vault on it.",
   "Strength is about 88 bits against a quantum attacker (176-bit digest, chosen to fit a transaction). Not a NIST-standard scheme.",
-  "Use your seed words on one device at a time. Each key signs once and the wallet enforces this, but two devices at once could sign two different things with one key, which can lose the funds.",
+  "Use your seed words on one device at a time. Each key signs once and the wallet enforces this, but two devices at once could sign two different things with one key, which can lose the funds. With a cold vault, send each signed spend before you sign anything on another computer.",
 ];
 
 /** Mainnet's box: limits 1, 2, 4 and 5. Limit 3 is about the authors' upgradeable program, which the mainnet build does not use. */

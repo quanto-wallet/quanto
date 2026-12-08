@@ -3,3 +3,6 @@ signer/target/
 signer/pkg/
 # run logs (QW_PROOF_DIR's default): never committed
 /proof/
+
+# Quanto Offline build output (npm run offline)
+/offline/dist/

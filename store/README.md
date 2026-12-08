@@ -33,7 +33,7 @@ The mainnet manifest against the store's rules (read from the store zip, built f
 | Manifest V3 | `manifest_version: 3` | PASS |
 | `name` at most 75 characters (the store title) | `Quanto (mainnet beta)`, 21 characters | PASS |
 | `description` at most 132 characters, plain text (the summary) | 80 characters | PASS |
-| `version`: one to four numbers, higher than any earlier upload | `0.1.3` (from `extension/package.json`) | PASS |
+| `version`: one to four numbers, higher than any earlier upload | `0.1.4` (from `extension/package.json`) | PASS |
 | `icons` 16, 32, 48 and 128 PNG, the 128 in the zip | all four, PNG with alpha, each its stated size | PASS |
 | `minimum_chrome_version` | `109`, the first Chrome with the offscreen API the clipboard clear uses | PASS |
 | Only the permissions it needs, each used | `storage`, `alarms`, `offscreen`, `clipboardWrite`, each used as `permissions.md` says | PASS |
@@ -134,12 +134,12 @@ How it is made, and checked:
 
 | Item | Value |
 |---|---|
-| Release commit | `ca09ee33f4df67f6acebff1cdd5319aa56e16cc5` ("version 0.1.3") |
-| Version | 0.1.3 |
-| Zip file name | `qwallet-extension-mainnet-0.1.3-chrome.zip` |
-| Zip sha256 (first build) | `8b8b7267e3e8ab831cbc0330226e0ad4f6e33f363e84a9411bd53ecaf9041501` |
-| Zip sha256 (second build) | `8b8b7267e3e8ab831cbc0330226e0ad4f6e33f363e84a9411bd53ecaf9041501`, the same |
-| Zip size in bytes | 234,654 |
+| Release commit | `3571b4d396361a81f0c0e53beb3e9509c012430c` ("version 0.1.4") |
+| Version | 0.1.4 |
+| Zip file name | `qwallet-extension-mainnet-0.1.4-chrome.zip` |
+| Zip sha256 (first build) | `357ed4a61c7ebf8a4be7a70487e16d6c79de09cd905ee8e8e41d7b8592c1ca2b` |
+| Zip sha256 (second build) | `357ed4a61c7ebf8a4be7a70487e16d6c79de09cd905ee8e8e41d7b8592c1ca2b`, the same |
+| Zip size in bytes | 240,724 |
 | RPC host in `connect-src` | `mainnet.helius-rpc.com`, over `https://` and `wss://` (the host `permissions.md` names) |
 | `assets/background.wasm` sha256 | `83b760c323bb6f643072fd55cdd153f8becd2a11e1a2874e19b802d376114237` (`signer/WASM-SHA256`) |
 | Where it is kept | the frozen release folder, outside the repository |

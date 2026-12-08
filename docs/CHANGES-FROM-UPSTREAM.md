@@ -13,7 +13,7 @@ git -C upstream checkout 672fc6789b1532ee680f24842d235e0be8737b61
 diff -ru -x .git upstream vendor/winterwallet     # from the root of a fresh clone of this repository
 ```
 
-The result (checked 8 Dec 2026, GNU diff, 3 lines of context): 34 files differ, 1 file is added
+The result (checked 8 Dec 2026, GNU diff, 3 lines of context): 35 files differ, 1 file is added
 (`PINNED.txt`, the note that says what this copy is), none is removed, 152 hunks in all. The hunks below are named by
 diff's own line ranges, `-old,count +new,count`. `core/` (the Winternitz signing crate), `program/Cargo.toml`, the
 workspace `Cargo.toml` and `Cargo.lock` are not changed.

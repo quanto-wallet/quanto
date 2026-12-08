@@ -1,6 +1,6 @@
 // The worker's vault is on the build's network, with that network's program id; the core has no default: the program id is a
 // required argument, so a missing id fails to compile or throws. Expected values
-// are the project's (program ids and keyWallet: devnet 0, mainnet 1; clusters.json 9dfb7eb), the chains'
+// are the project's (program ids and keyWallet: devnet 0, mainnet 1, as clusters.json gives them), the chains'
 // genesis hashes (`solana genesis-hash`, 7 Dec 2026) and the program's own vault address seeds [b"winterwallet", vault id]
 // (vendor/winterwallet/program/src/instructions/initialize.rs).
 // The @ts-expect-error lines are checked by the extension typecheck (npm run typecheck: tsc --noEmit), not by vitest.

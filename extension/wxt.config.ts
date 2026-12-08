@@ -1,6 +1,7 @@
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "wxt";
-import { NAME, csp, pickCluster } from "./lib/cluster";
+import { NAME, bundledClusters, csp, pickCluster } from "./lib/cluster";
 
 // Devnet by default; WXT_NETWORK=mainnet (npm run build:mainnet) makes the mainnet beta build, WXT_MAINNET_RPC overrides its RPC
 // (the genesis check still applies). WXT_PRACTICE_RPC (e2e only) points a separate build at a local solana-test-validator,
@@ -16,6 +17,7 @@ const mainnet = cluster.name === "mainnet";
 const icon = (size: number) => fileURLToPath(new URL(`../design/icons/icon-${size}.png`, import.meta.url));
 const sizes = [16, 32, 48, 128];
 const icons = Object.fromEntries(sizes.map((s) => [s, `icon/${s}.png`]));
+const CLUSTERS = fileURLToPath(new URL("../clusters.json", import.meta.url));
 
 export default defineConfig({
   imports: false,
@@ -39,5 +41,16 @@ export default defineConfig({
       for (const s of sizes) files.push({ absoluteSrc: icon(s), relativeDest: `icon/${s}.png` });
     },
   },
-  vite: () => ({ esbuild: { jsx: "automatic" } }),
+  vite: () => ({
+    esbuild: { jsx: "automatic" },
+    // Every import of clusters.json in the bundle (the extension's and the core's) gets only the fields the code reads
+    // (lib/cluster.ts bundledClusters): the file's internal note stays out of the extension.
+    plugins: [
+      {
+        name: "clusters-fields",
+        enforce: "pre" as const,
+        load: (id: string) => (id.split("?")[0] === CLUSTERS ? JSON.stringify(bundledClusters(JSON.parse(readFileSync(CLUSTERS, "utf8")), cluster.name)) : null),
+      },
+    ],
+  }),
 });

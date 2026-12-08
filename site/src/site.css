@@ -319,7 +319,7 @@ h2 { margin: 0 0 var(--space-4); font-size: clamp(2.25rem, 4vw + 0.75rem, 4rem);
 .reveal-wait:not(.fan) { opacity: 0; transform: translateY(16px); }
 .fan.reveal-wait .pop { --x: 0; --y: 56px; --r: 0deg; opacity: 0; }
 /* The wait starts at once; only the reveal moves. */
-.reveal-wait, .reveal-wait :is(.pop, .tile, .shield path) { transition: none !important; }
+.reveal-wait, .reveal-wait :is(.pop, .tile, .shield path, .hop) { transition: none !important; }
 
 /* How it works and install: white rounded cards */
 .cards { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-4); }
@@ -353,6 +353,55 @@ h2 { margin: 0 0 var(--space-4); font-size: clamp(2.25rem, 4vw + 0.75rem, 4rem);
 .steps strong { white-space: nowrap; }
 .steps .url { font-variant-ligatures: none; letter-spacing: 0.01em; }
 .keep { margin: var(--space-5) 0 0; padding: var(--space-4) var(--space-5); border-radius: var(--round); background: var(--wash); color: var(--ink); font-weight: 600; text-align: center; }
+
+/* Two ways to keep it: two white cards side by side (stacked on a phone), the offline one in a cool lavender, with
+   its download (the same drop-into-the-tray motion as the hero's), the file's size, its sha256 with Copy, and how to
+   check it. */
+.cards.two { max-width: 1040px; margin-inline: auto; }
+@media (min-width: 860px) { .cards.two { grid-template-columns: repeat(2, 1fr); gap: var(--space-5); } }
+.way { display: flex; flex-direction: column; align-items: flex-start; }
+.way.cold { background: linear-gradient(160deg, #E4DDFF, var(--surface) 70%); }
+.way .how { color: var(--ink); font-size: 1.125rem; font-weight: 600; }
+.way .more { margin-top: var(--space-2); }
+.way .btn { margin-top: var(--space-5); }
+.way :is(.hint, .net-hint) { margin: var(--space-3) 0 0; color: var(--ink); font-size: var(--text-sm); font-weight: 500; }
+.way .dl-note { margin-top: var(--space-1); color: var(--ink); }
+.sha-row {
+  display: grid; grid-template-columns: 1fr auto; align-items: center; gap: var(--space-2) var(--space-3); align-self: stretch;
+  margin-top: var(--space-1); padding: var(--space-3) var(--space-3) var(--space-4) var(--space-4); border-radius: 16px; background: var(--wash);
+  container-type: inline-size;
+}
+.sha-label { color: var(--ink); font-size: var(--text-xs); font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; }
+.sha {
+  grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, max-content); gap: 2px var(--space-3);
+  color: var(--ink); font-size: 0.9375rem; font-weight: 600; letter-spacing: 0.03em; font-variant-numeric: tabular-nums;
+}
+@container (min-width: 340px) { .sha { grid-template-columns: repeat(4, max-content); } }
+.sha-row .copy { grid-area: 1 / 2; }
+.way .check { margin-top: var(--space-3); font-size: var(--text-sm); }
+.way .check strong { overflow-wrap: anywhere; }
+
+/* Spend from cold: the four steps as cards, one row on a wide screen with an arrow (a lilac disc in the gap) from each
+   to the next, a column with downward arrows below that. Each card shows its icon and where the step happens: online
+   (lilac), carried over (the soft tint), offline (the dark ink). The arrows pop in after their card. */
+.flow { --gap: 40px; gap: var(--gap); max-width: 34rem; margin-inline: auto; }
+@media (min-width: 1100px) { .flow { max-width: none; grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.flow > li { position: relative; }
+.step-top { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3) var(--space-4); }
+@media (min-width: 1100px) { .step-top { flex-direction: column; align-items: flex-start; } }
+.where { padding: 5px 12px; border-radius: var(--radius-full); background: var(--lilac); color: var(--ink); font-size: var(--text-xs); font-weight: 700; white-space: nowrap; }
+.where.carry { background: var(--wash); }
+.where.off { background: var(--ink); color: var(--white); }
+.flow h3 .n { color: var(--accent); }
+.hop {
+  position: absolute; left: 50%; bottom: calc(var(--gap) / -2 - 16px); display: grid; place-items: center;
+  width: 32px; height: 32px; margin-left: -16px; border-radius: 50%; background: var(--lilac); color: var(--ink);
+  box-shadow: var(--lift); rotate: 90deg;
+  transition: opacity 500ms var(--ease-human), scale 520ms var(--ease-spring); transition-delay: calc(380ms + var(--k, 0) * 70ms);
+}
+.hop .ic { width: 16px; height: 16px; stroke-width: 2.4; }
+@media (min-width: 1100px) { .hop { left: auto; right: calc(var(--gap) / -2 - 16px); bottom: auto; top: calc(var(--space-6) + 10px); margin: 0; rotate: none; } }
+.reveal-wait .hop { opacity: 0; scale: 0.6; }
 
 /* Live panel */
 #live .wrap { max-width: 880px; }

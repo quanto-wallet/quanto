@@ -1,5 +1,5 @@
 ---
-// /privacy: what the extension and this site do with your data, in plain words. Same look and font as the home page,
+// /privacy: what the extension, Quanto Offline (the offline cold vault's file) and this site do with your data, in plain words. Same look and font as the home page,
 // and, like it, nothing loaded from other sites. The RPC named is this build's (network.mjs); the site tests check that
 // the extension the site serves allows that same host and no other.
 import '../../../design/tokens.css';
@@ -7,6 +7,7 @@ import '../site.css';
 import font from '@fontsource-variable/plus-jakarta-sans/files/plus-jakarta-sans-latin-wght-normal.woff2?url';
 import Footer from '../components/Footer.astro';
 import { BRAND } from '../brand';
+import { OFFLINE_NAME } from '../offline';
 import { TILE_SVG } from '../tile';
 
 // This build's network (network.mjs: clusters.json + SITE_NETWORK).
@@ -38,7 +39,7 @@ const UPDATED = '8 December 2026';
     <main id="main" class="section doc">
       <div class="wrap">
         <h1>Privacy</h1>
-        <p class="intro">What the {BRAND} extension and this site do with your data.</p>
+        <p class="intro">What the {BRAND} extension, {OFFLINE_NAME} and this site do with your data.</p>
         <div class="card">
           <h2>Your keys stay on your device</h2>
           <p>
@@ -49,8 +50,8 @@ const UPDATED = '8 December 2026';
 
           <h2>We collect nothing</h2>
           <p>
-            No analytics, no cookies, no ads, no accounts, and no servers of ours. Neither the extension nor this site sends
-            us anything, and we sell or share no data. The extension does not read the web pages you visit, your browsing
+            No analytics, no cookies, no ads, no accounts, and no servers of ours. Neither the extension, {OFFLINE_NAME} nor this
+            site sends us anything, and we sell or share no data. The extension does not read the web pages you visit, your browsing
             history or your clipboard.
           </p>
 
@@ -64,6 +65,14 @@ const UPDATED = '8 December 2026';
           <p>
             This site is plain files on a static web host, which, like any web host, sees your IP address when it serves
             a page.
+          </p>
+
+          <h2>{OFFLINE_NAME}</h2>
+          <p>
+            {OFFLINE_NAME}, the offline cold vault's file, makes no network requests: its Content-Security-Policy allows it no
+            connection, and it is meant for a computer that stays offline. {OFFLINE_NAME} keeps the cold vault's recovery phrase
+            in that browser's storage, encrypted with your password, with a record of each signature it made. A spend it signs
+            reaches the network only when you carry it to the extension, which sends it.
           </p>
 
           <h2>Copied secrets</h2>

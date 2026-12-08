@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import { generate } from "lean-qr";
+import { browser } from "wxt/browser";
 import markUrl from "../../../design/mark.svg";
 import { call } from "../../lib/api";
 import { NAME } from "../../lib/cluster";
-import type { ActivityRow, Created, Home, Limits, Review, Status } from "../../lib/messages";
+import type { ActivityRow, ColdCheck, ColdPrepared, ColdSent, Created, Home, Limits, Review, Status } from "../../lib/messages";
 import { cluster } from "../../lib/network";
 import { MIN_PASSWORD, passwordHint } from "../../lib/password";
 import { exactSol, formatSol, toLamports } from "../../lib/sol";
@@ -11,6 +12,8 @@ import { LABEL, LIMITS, LIMITS_TITLE, SHOWN_LIMITS, STATUS_LINE, TRUE_SENTENCE }
 import { Amount, KeyChain, Ticker } from "./motion";
 
 type From = "wallet" | "vault";
+/** Where a deposit goes: the Vault, or the cold vault. */
+type Into = "vault" | "cold";
 type Screen =
   | { name: "loading" }
   | { name: "welcome" }
@@ -20,14 +23,20 @@ type Screen =
   | { name: "restore" }
   | { name: "unlock" }
   | { name: "home" }
-  | { name: "deposit" }
+  | { name: "deposit"; to?: Into }
   /** from: where the From switch starts (the Wallet unless the caller says otherwise). */
   | { name: "send"; from?: From }
   | { name: "receive" }
   | { name: "activity" }
-  | { name: "settings" };
+  | { name: "settings" }
+  // The cold vault: add it (its setup code), prepare a spend for Quanto Offline to sign, import the signature that comes back.
+  | { name: "coldAdd" }
+  | { name: "coldSpend" }
+  | { name: "coldImport" };
 /** The sheets over a screen: the limits, and the Details behind each home row (the technical words stay there, off the main screens). */
-type Sheet = "limits" | "wallet" | "vault";
+type Sheet = "limits" | "wallet" | "vault" | "cold";
+/** The wallet opened in a tab at Import signature (a popup closes when a file dialog takes the focus, so the file is chosen there). */
+const IMPORT_TAB = "#import-signature";
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
@@ -57,10 +66,15 @@ function useAction() {
 
 export function App() {
   const [screen, setScreen] = useState<Screen>({ name: "loading" });
+  // The screen now, for work that finishes later (goHome's refresh): it must not move a person who has gone elsewhere meanwhile.
+  const screenNow = useRef(screen);
+  screenNow.current = screen;
   const [status, setStatus] = useState<Status | null>(null);
   const [home, setHome] = useState<Home | null>(null);
   const [sheet, setSheet] = useState<Sheet | null>(null);
   const [fault, setFault] = useState<string | null>(null);
+  // Opened in a tab to choose a signature file: the first screen after home is read is Import signature.
+  const toImport = useRef(location.hash === IMPORT_TAB);
 
   // The wallet locked (Lock, auto-lock after 15 minutes idle, or a restarted worker): back to the password. Whatever screen was open goes,
   // with any secret on it (the recovery phrase, the private key).
@@ -70,17 +84,29 @@ export function App() {
     setStatus((s) => s && { ...s, phase: "locked" });
     setScreen({ name: "unlock" });
   }, []);
-  const refresh = useCallback(async (poll = false) => {
+  /** Reads home again; false when the wallet turned out locked (the password screen is then showing). */
+  const refresh = useCallback(async (poll = false): Promise<boolean> => {
     try {
       setHome(await call<Home>({ type: "home", poll }));
       setFault(null);
     } catch (e) {
-      if (errorText(e) !== "Locked") return setFault(errorText(e));
-      locked();
+      if (errorText(e) === "Locked") {
+        locked();
+        return false;
+      }
+      setFault(errorText(e));
     }
+    return true;
   }, [locked]);
   const goHome = useCallback(async () => {
-    await refresh();
+    const from = screenNow.current;
+    // A tab opened during a slow refresh stays, and so does the password screen: only the screen that asked for Home is replaced.
+    if (!(await refresh()) || screenNow.current !== from) return;
+    if (toImport.current) {
+      toImport.current = false;
+      history.replaceState(null, "", location.pathname);
+      return setScreen({ name: "coldImport" });
+    }
     setScreen({ name: "home" });
   }, [refresh]);
 
@@ -102,7 +128,7 @@ export function App() {
     return () => clearInterval(timer);
   }, [screen.name, refresh]);
 
-  const unlocked = ["home", "deposit", "send", "receive", "activity", "settings"].includes(screen.name);
+  const unlocked = ["home", "deposit", "send", "receive", "activity", "settings", "coldAdd", "coldSpend", "coldImport"].includes(screen.name);
   const back = (unlocked && screen.name !== "home") || (screen.name === "phrase" && screen.again) ? () => setScreen({ name: "home" }) : undefined;
   const lock = async () => {
     await call({ type: "lock" });
@@ -171,8 +197,8 @@ export function App() {
       );
       break;
     case "deposit":
-      title = "Deposit to your Vault";
-      body = home && <Deposit home={home} onDone={goHome} />;
+      title = screen.to === "cold" && home?.cold?.state === "open" ? "Deposit to your cold vault" : "Deposit to your Vault";
+      body = home && <Deposit home={home} to={screen.to ?? "vault"} onTo={(to) => setScreen({ name: "deposit", to })} onDone={goHome} />;
       break;
     case "send":
       title = "Send";
@@ -189,6 +215,18 @@ export function App() {
     case "settings":
       title = "Settings";
       body = <Settings onLocked={locked} onLimits={() => setSheet("limits")} />;
+      break;
+    case "coldAdd":
+      title = "Add a cold vault";
+      body = <ColdAdd onDone={goHome} />;
+      break;
+    case "coldSpend":
+      title = "Prepare spend";
+      body = home?.cold && <ColdSpend cold={home.cold} onImport={() => setScreen({ name: "coldImport" })} />;
+      break;
+    case "coldImport":
+      title = "Import signature";
+      body = <ColdImport onDone={goHome} />;
       break;
   }
 
@@ -253,6 +291,7 @@ export function App() {
       {sheet === "limits" && <LimitsSheet onClose={closeSheet} />}
       {sheet === "wallet" && home && <WalletDetails home={home} onClose={closeSheet} />}
       {sheet === "vault" && home && <VaultDetails home={home} onClose={closeSheet} />}
+      {sheet === "cold" && home?.cold && <ColdDetails cold={home.cold} onClose={closeSheet} />}
     </div>
   );
 }
@@ -572,7 +611,7 @@ function HomeScreen({
   onDetails: (s: Sheet) => void;
   onRetried: () => Promise<void>;
 }) {
-  const { backupDue, wallet, vault } = home;
+  const { backupDue, wallet, vault, cold } = home;
   const { busy, error, run } = useAction();
   const noVault = vault.state === "none" || vault.state === "closed";
   return (
@@ -582,8 +621,8 @@ function HomeScreen({
           Back up your recovery phrase
         </button>
       )}
-      {noVault && (
-        // The first step for a new wallet: SOL into the Wallet, then into the Vault.
+      {noVault && !cold && (
+        // The first step for a new wallet: SOL into the Wallet, then into the Vault (or a cold vault: then no hint).
         <div className="first-run" data-testid="first-run-hint">
           {wallet.lamports === 0 ? (
             <>
@@ -604,7 +643,7 @@ function HomeScreen({
       )}
       <div className="card total" data-testid="total">
         <span className="sub">Total balance</span>
-        <Amount id="total" lamports={wallet.lamports + vault.lamports} />
+        <Amount id="total" lamports={wallet.lamports + vault.lamports + (cold?.lamports ?? 0)} />
         <div className="actions" data-testid="actions">
           <Action name="Receive" icon="receive" onClick={() => go({ name: "receive" })} />
           <Action name="Send" icon="send" onClick={() => go({ name: "send" })} />
@@ -672,7 +711,54 @@ function HomeScreen({
           </p>
         )}
       </article>
+
+      {cold && <ColdCard cold={cold} go={go} onDetails={onDetails} />}
+      {(!cold || cold.state === "closed") && (
+        <button className="link" data-testid="add-cold" onClick={() => go({ name: "coldAdd" })}>
+          Add a cold vault (signed on an offline computer)
+        </button>
+      )}
     </section>
+  );
+}
+
+type Cold = NonNullable<Home["cold"]>;
+
+/** Home's cold vault row: its balance, and while it is open Prepare spend and Import signature. This device holds no secret for it. */
+function ColdCard({ cold, go, onDetails }: { cold: Cold; go: (s: Screen) => void; onDetails: (s: Sheet) => void }) {
+  const open = cold.state === "open";
+  return (
+    <article className={`card account vault cold ${open ? "open" : "closed"}`} data-testid="cold-card" data-state={cold.state}>
+      <div className="account-name">
+        <h2>Cold vault</h2>
+        <p className="sub">Signed on your offline computer</p>
+      </div>
+      <div className="account-end">
+        {open ? <Amount id="cold" lamports={cold.lamports} /> : <span className="sub">{cold.state === "closed" ? "Closed." : "Not set up yet."}</span>}
+        <button className="link" onClick={() => onDetails("cold")}>
+          Details
+        </button>
+      </div>
+      {open && cold.prepared && (
+        <p className="note" data-testid="cold-waiting">
+          A spend of {exactSol(BigInt(cold.prepared.lamports))} SOL to <span className="mono">{short(cold.prepared.to)}</span> waits for its signature
+          from Quanto Offline.
+        </p>
+      )}
+      {open && (
+        <div className="row cold-actions">
+          <button className="btn soft small" onClick={() => go({ name: "coldSpend" })}>
+            {cold.prepared ? "Show request" : "Prepare spend"}
+          </button>
+          <button className="btn soft small" onClick={() => go({ name: "coldImport" })}>
+            Import signature
+          </button>
+          <button className="btn ghost small" onClick={() => go({ name: "deposit", to: "cold" })}>
+            Deposit
+          </button>
+        </div>
+      )}
+    </article>
   );
 }
 
@@ -707,31 +793,55 @@ function AmountField({ available, max, input, placeholder }: { available: number
   );
 }
 
-function Deposit({ home, onDone }: { home: Home; onDone: () => Promise<void> }) {
-  const { busy, error, run } = useAction();
+/** Deposit: from the Wallet into the Vault, or into the cold vault (the To switch, while one is open). */
+function Deposit({ home, to: asked, onTo, onDone }: { home: Home; to: Into; onTo: (to: Into) => void; onDone: () => Promise<void> }) {
+  const { busy, error, run, setError } = useAction();
   const amount = useRef<HTMLInputElement>(null);
-  const opening = home.vault.state === "none" || home.vault.state === "closed"; // after Close, the next vault opens
+  const coldOpen = home.cold?.state === "open";
+  const to: Into = asked === "cold" && coldOpen ? "cold" : "vault";
+  const cold = to === "cold";
+  const opening = !cold && (home.vault.state === "none" || home.vault.state === "closed"); // after Close, the next vault opens
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
     void run(async () => {
       const lamports = toLamports(field(f, "amount"));
-      await call({ type: "deposit", lamports: lamports.toString() });
+      await call({ type: cold ? "coldDeposit" : "deposit", lamports: lamports.toString() });
       await onDone();
     });
   };
   return (
     <section className="screen">
       <form className="card" onSubmit={submit}>
-        <p className="note">From your Wallet into your Vault.</p>
+        {coldOpen && (
+          <fieldset className="switch" data-testid="deposit-to">
+            <legend>To</legend>
+            {(["vault", "cold"] as const).map((t) => (
+              <label key={t} className={to === t ? "on" : undefined}>
+                <input
+                  type="radio"
+                  name="to"
+                  value={t}
+                  checked={to === t}
+                  onChange={() => {
+                    onTo(t);
+                    setError(null);
+                  }}
+                />
+                {t === "vault" ? "Vault" : "Cold vault"}
+              </label>
+            ))}
+          </fieldset>
+        )}
+        <p className="note">From your Wallet into your {cold ? "cold vault" : "Vault"}.</p>
         {opening && (
           <p className="note" data-testid="opening-note">
             {home.vault.state === "closed" ? "Your last Vault is closed, so this deposit opens a new one at a new address. " : "This first deposit opens your Vault. "}
             Opening it keeps {exactSol(home.vault.rent)} SOL locked in it for good.
           </p>
         )}
-        <AmountField available={home.wallet.lamports} max={home.wallet.maxDeposit} input={amount} placeholder="0.5" />
-        <p className="hint">Max leaves a little SOL in your Wallet to pay your Vault's network fees.</p>
+        <AmountField key={to} available={home.wallet.lamports} max={cold ? home.cold!.maxDeposit : home.wallet.maxDeposit} input={amount} placeholder="0.5" />
+        <p className="hint">Max leaves a little SOL in your Wallet to pay your {cold ? "cold vault" : "Vault"}'s network fees.</p>
         <ErrorLine error={error} />
         <button className="btn primary block" disabled={busy}>
           {busy ? (opening ? "Opening your Vault…" : "Depositing…") : "Deposit"}
@@ -892,20 +1002,21 @@ function ReviewCard({ review, busy, error, onConfirm, onEdit }: { review: Review
 
 /** A QR code of `text`, drawn on a canvas in the popup (lean-qr, bundled: nothing is fetched). The code holds the plain address, which
  *  every wallet and exchange reads. */
-function QrCode({ text }: { text: string }) {
+function QrCode({ text, label = "QR code of the address", dense = false }: { text: string; label?: string; dense?: boolean }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     generate(text).toCanvas(canvas.current!, { on: [30, 36, 51, 255], off: [255, 255, 255, 255], pad: 4 });
   }, [text]);
-  return <canvas ref={canvas} className="qr" data-testid="qr" role="img" aria-label="QR code of the address" />;
+  return <canvas ref={canvas} className={`qr${dense ? " dense" : ""}`} data-testid="qr" role="img" aria-label={label} />;
 }
 
 /** Receive: one screen, a row each for the Wallet and the Vault, each with Copy and a QR code. */
 function Receive({ home }: { home: Home }) {
-  const [qr, setQr] = useState<From | null>(null);
-  const [copied, setCopied] = useState<From | null>(null);
+  type Row = From | "cold";
+  const [qr, setQr] = useState<Row | null>(null);
+  const [copied, setCopied] = useState<Row | null>(null);
   // The vault's address is shown only while its root on chain is ours (the worker gives none otherwise).
-  const rows: { which: From; name: string; address: string | null; line: string }[] = [
+  const rows: { which: Row; name: string; address: string | null; line: string }[] = [
     { which: "wallet", name: "Wallet", address: home.wallet.address, line: "Send SOL here from an exchange or another wallet." },
     {
       which: "vault",
@@ -919,8 +1030,9 @@ function Receive({ home }: { home: Home }) {
             ? "Opens with your first deposit."
             : "In use from another device.",
     },
+    ...(home.cold?.state === "open" ? [{ which: "cold" as const, name: "Cold vault", address: home.cold.address, line: "Goes straight into your cold vault." }] : []),
   ];
-  const copy = async (which: From, address: string) => {
+  const copy = async (which: Row, address: string) => {
     await navigator.clipboard.writeText(address);
     setCopied(which);
   };
@@ -1209,6 +1321,270 @@ function VaultDetails({ home, onClose }: { home: Home; onClose: () => void }) {
         <p className="note">
           The vault on chain is at a different key than this device knows, so nothing is signed here. Use this recovery phrase on one device
           only.
+        </p>
+      )}
+    </SheetFrame>
+  );
+}
+
+// ---------- the cold vault: its recovery phrase is only in Quanto Offline, on a computer that is never online ----------
+
+/** Add a cold vault: paste Quanto Offline's setup code (or the address of one set up already). Continue shows the address to compare
+ *  with Quanto Offline's and what setting it up costs; Set up sends it, paid by the Wallet. */
+function ColdAdd({ onDone }: { onDone: () => Promise<void> }) {
+  const { busy, error, run, setError } = useAction();
+  const [text, setText] = useState("");
+  const [check, setCheck] = useState<ColdCheck | null>(null);
+  const submit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    void run(async () => {
+      if (!check) return setCheck(await call<ColdCheck>({ type: "coldCheck", text }));
+      await call({ type: "coldAdd", text });
+      await onDone();
+    });
+  };
+  return (
+    <section className="screen">
+      <form className="card" onSubmit={submit}>
+        <p className="note">
+          A cold vault keeps its recovery phrase on a computer that is never online, in Quanto Offline. This wallet only watches it and sends
+          what you sign there. Your Wallet pays the network fees.
+        </p>
+        <Field label="Setup code from Quanto Offline">
+          <textarea
+            name="setup"
+            rows={4}
+            required
+            spellCheck={false}
+            autoComplete="off"
+            autoFocus
+            value={text}
+            onChange={(e) => {
+              setText(e.currentTarget.value);
+              setCheck(null);
+              setError(null);
+            }}
+          />
+        </Field>
+        <p className="hint">Set up already, on another device? Paste its address instead.</p>
+        {check && (
+          <div className="cold-check" data-testid="cold-check">
+            <dl className="facts">
+              <dt>Cold vault</dt>
+              <dd className="addr-full mono" data-testid="cold-check-address" data-address={check.address}>
+                {groups(check.address)}
+              </dd>
+            </dl>
+            <p className="note">Check it is the address Quanto Offline shows.</p>
+            {check.setUp ? (
+              <p className="note" data-testid="cold-set-up">
+                It is set up already, so adding it sends nothing.
+              </p>
+            ) : (
+              <p className="note" data-testid="cold-setup-cost" data-lamports={check.locked} data-fee={check.fee}>
+                Setting it up keeps {exactSol(check.locked)} SOL from your Wallet locked in it for good, and the network fee is {exactSol(check.fee)} SOL.
+              </p>
+            )}
+          </div>
+        )}
+        <ErrorLine error={error} />
+        <button className="btn primary block" disabled={busy}>
+          {busy ? (check ? "Setting up…" : "Checking…") : !check ? "Continue" : check.setUp ? "Add" : "Set up"}
+        </button>
+      </form>
+    </section>
+  );
+}
+
+/** Prepare spend: to and amount; the worker checks them and makes the request (nothing is signed here). Then the request, to take to
+ *  Quanto Offline: Copy, a .json file, a QR code. A request still waiting is shown again. */
+function ColdSpend({ cold, onImport }: { cold: Cold; onImport: () => void }) {
+  const { busy, error, run } = useAction();
+  const [prepared, setPrepared] = useState<ColdPrepared | null>(cold.prepared);
+  const amount = useRef<HTMLInputElement>(null);
+  const submit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const f = new FormData(e.currentTarget);
+    void run(async () => {
+      const lamports = toLamports(field(f, "amount"));
+      setPrepared(await call<ColdPrepared>({ type: "coldPrepare", to: field(f, "to"), lamports: lamports.toString() }));
+    });
+  };
+  if (prepared) return <ColdRequest prepared={prepared} onImport={onImport} onAnother={() => setPrepared(null)} />;
+  return (
+    <section className="screen">
+      <form className="card" onSubmit={submit}>
+        <p className="note">Prepare the spend here, sign it in Quanto Offline on your offline computer, then import the signature here.</p>
+        <Field label="To (Solana address)">
+          <textarea name="to" rows={2} required autoComplete="off" spellCheck={false} autoFocus />
+        </Field>
+        <AmountField available={cold.sendable} max={cold.sendable} input={amount} placeholder="0.1" />
+        <p className="hint">Your Wallet pays the network fee. A small amount stays locked while the cold vault is open.</p>
+        <ErrorLine error={error} />
+        <button className="btn primary block" disabled={busy}>
+          {busy ? "Checking…" : "Prepare spend"}
+        </button>
+      </form>
+    </section>
+  );
+}
+
+/** The request for Quanto Offline: what it asks to sign, then Copy, Download .json and the QR code. */
+function ColdRequest({ prepared, onImport, onAnother }: { prepared: ColdPrepared; onImport: () => void; onAnother: () => void }) {
+  const { to, lamports, fee, feePayer, text, json } = prepared;
+  const [qr, setQr] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    await navigator.clipboard.writeText(text);
+    setCopied(true);
+  };
+  return (
+    <section className="screen">
+      <div className="card" data-testid="cold-request">
+        <h2>Sign it on your offline computer</h2>
+        <dl className="facts">
+          <dt>To</dt>
+          <dd className="addr-full mono" data-testid="cold-request-to" data-address={to}>
+            {groups(to)}
+          </dd>
+          <dt>Amount</dt>
+          <dd data-testid="cold-request-amount" data-lamports={lamports}>
+            {exactSol(BigInt(lamports))} SOL
+          </dd>
+          <dt>From</dt>
+          <dd>Your cold vault</dd>
+          <dt>Network fee</dt>
+          <dd data-testid="cold-request-fee" data-lamports={fee}>
+            {exactSol(fee)} SOL, paid by the Wallet <span className="mono">{short(feePayer)}</span>
+          </dd>
+        </dl>
+        <ol className="steps">
+          <li>Take this request to Quanto Offline: copy it, save the file to a USB stick, or show the QR code.</li>
+          <li>Check it there, and sign.</li>
+          <li>Bring the signature back and import it here. It is sent at once.</li>
+        </ol>
+        <div className="row">
+          <button className="btn soft small" onClick={() => void copy()}>
+            {copied ? "Copied" : "Copy"}
+          </button>
+          <a className="btn soft small" href={`data:application/json;charset=utf-8,${encodeURIComponent(json)}`} download="quanto-spend-request.json">
+            Download .json
+          </a>
+          <button className="btn ghost small" aria-expanded={qr} onClick={() => setQr(!qr)}>
+            QR
+          </button>
+        </div>
+        {qr && (
+          <div className="qr-box">
+            <QrCode text={text} label="QR code of the spend request" dense />
+          </div>
+        )}
+        <button className="btn primary block" onClick={onImport}>
+          Import signature
+        </button>
+        <button type="button" className="link" onClick={onAnother}>
+          Prepare a different spend
+        </button>
+      </div>
+    </section>
+  );
+}
+
+/** Import signature: Quanto Offline's signature, pasted or from its file. The worker checks it against the request prepared here and
+ *  sends it at once; then the result. */
+function ColdImport({ onDone }: { onDone: () => Promise<void> }) {
+  const { busy, error, run } = useAction();
+  const [text, setText] = useState("");
+  const [sent, setSent] = useState<ColdSent | null>(null);
+  const file = useRef<HTMLInputElement>(null);
+  const send = (t: string) => run(async () => setSent(await call<ColdSent>({ type: "coldImport", text: t })));
+  const submit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    void send(text);
+  };
+  const choose = () => {
+    // A popup closes when a file dialog takes the focus: the file is chosen in a tab of the wallet, at this screen.
+    if (browser.extension.getViews({ type: "popup" }).includes(window)) {
+      void browser.tabs.create({ url: browser.runtime.getURL(`/popup.html${IMPORT_TAB}`) });
+      return window.close();
+    }
+    file.current!.click();
+  };
+  if (sent) {
+    return (
+      <section className="screen">
+        <div className="card" data-testid="cold-sent" data-txid={sent.txid}>
+          <h2>{sent.txid ? "Sent" : "Sent already"}</h2>
+          <p className="note" data-testid="cold-sent-line" data-lamports={sent.lamports} data-address={sent.to}>
+            {exactSol(BigInt(sent.lamports))} SOL from your cold vault to <span className="mono">{short(sent.to)}</span>.
+          </p>
+          {sent.url && (
+            <a className="link" href={sent.url} target="_blank" rel="noreferrer">
+              View on Solana Explorer ↗
+            </a>
+          )}
+          <button className="btn primary block" onClick={() => void onDone()}>
+            Done
+          </button>
+        </div>
+      </section>
+    );
+  }
+  return (
+    <section className="screen">
+      <form className="card" onSubmit={submit}>
+        <p className="note">The signature Quanto Offline made for the spend you prepared here. It is checked against that spend, then sent at once.</p>
+        <Field label="Signature from Quanto Offline">
+          <textarea name="signature" rows={5} spellCheck={false} autoComplete="off" autoFocus value={text} onChange={(e) => setText(e.currentTarget.value)} />
+        </Field>
+        <input
+          ref={file}
+          type="file"
+          accept=".json,application/json"
+          hidden
+          data-testid="signature-file"
+          onChange={(e) => {
+            const f = e.currentTarget.files?.[0];
+            e.currentTarget.value = "";
+            if (f) void f.text().then((t) => (setText(t), send(t)));
+          }}
+        />
+        <ErrorLine error={error} />
+        <button className="btn primary block" disabled={busy || !text.trim()}>
+          {busy ? "Sending…" : "Import and send"}
+        </button>
+        <button type="button" className="btn soft block" disabled={busy} onClick={choose}>
+          Choose the .json file
+        </button>
+      </form>
+    </section>
+  );
+}
+
+/** The cold vault's Details: its address, its root on chain, and what this device does and does not hold for it. */
+function ColdDetails({ cold, onClose }: { cold: Cold; onClose: () => void }) {
+  return (
+    <SheetFrame title="Cold vault details" testid="cold-details" onClose={onClose}>
+      <dl className="facts">
+        <dt>Address</dt>
+        <dd className="addr-full mono" data-testid="cold-address" data-address={cold.address}>
+          {groups(cold.address)}
+        </dd>
+      </dl>
+      {cold.state === "open" && (
+        <p className="machine" data-testid="cold-root" data-root={cold.root}>
+          root {cold.root.slice(0, 8)}…
+        </p>
+      )}
+      <p className="note">
+        Its recovery phrase and one-time keys are only in Quanto Offline, on your offline computer: this device holds no secret for it. It
+        watches the balance, prepares each spend for Quanto Offline to sign, and sends the signature that comes back, the network fee paid by
+        your Wallet. Each spend is signed once by the next one-time key; the address stays the same.
+        {cold.state === "open" && ` While it is open it keeps ${exactSol(cold.rent)} SOL of rent locked.`}
+      </p>
+      {cold.state === "closed" && (
+        <p className="note" data-testid="cold-closed-details">
+          Closed for good: its address and keys are never used again.
         </p>
       )}
     </SheetFrame>

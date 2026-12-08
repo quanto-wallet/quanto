@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { base58, chainStatus, clusters } from './chain';
+import { OFFLINE_PATH, freshOffline, sha256hex } from './offline';
 
 const root = new URL('../../', import.meta.url);
 const section2 = readFileSync(new URL('DECISION.md', root), 'utf8').split('\n## 2.')[1].split('\n## ')[0];
@@ -119,6 +120,120 @@ test('the served extension zip is the extension as it builds now: icon/128.png i
   const fresh = readFileSync(new URL(`extension/.output/${pkg.name}-${pkg.version}-chrome.zip`, root));
   const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
   expect(sha(served), 'the served zip is not a fresh build of the extension (npm run build -w extension, then build the site)').toBe(sha(fresh));
+});
+
+// The two ways to keep it (the v0.1.4 plan, part D): "In your browser" (the extension) and "Offline cold vault" (Quanto
+// Offline, the offline file), each with a one-line how-to; the offline file's download, served by this site, with its
+// sha256; and the four steps of a spend from cold: prepare in the extension, carry it to the offline computer, sign,
+// carry it back and send.
+const keep = (page: Page) => page.locator('section#keep');
+const offlineCard = (page: Page) => keep(page).locator('.way').nth(1);
+
+test('"Two ways to keep it": "In your browser" (the extension) and "Offline cold vault" (Quanto Offline), each with a one-line how-to (one sentence); the offline card has the download of the offline file', async ({ page }) => {
+  await page.goto('/');
+  await expect(keep(page).getByRole('heading', { level: 2 })).toHaveText('Two ways to keep it');
+  const ways = keep(page).locator('.way');
+  await expect(ways.getByRole('heading', { level: 3 })).toHaveText(['In your browser', 'Offline cold vault']);
+  for (const [i, words] of [[/\bextension\b/i], [/Quanto Offline/, /\boffline\b/i]].entries()) {
+    const how = oneLine((await ways.nth(i).locator('.how').textContent()) ?? '');
+    expect(how.split(/(?<=[.!?])\s/), `a one-line how-to: ${how}`).toHaveLength(1);
+    for (const w of words) expect(how).toMatch(w);
+  }
+  await expect(ways.nth(0).locator(`a[href="${OFFLINE_PATH}"]`), 'the offline download sits in the offline card only').toHaveCount(0);
+  const dl = offlineCard(page).getByRole('link', { name: 'Download Quanto Offline' });
+  await expect(dl).toBeVisible();
+  await expect(dl).toHaveAttribute('href', OFFLINE_PATH);
+  await expect(dl).toHaveAttribute('download', 'quanto-offline.html');
+});
+
+test('the offline download is Quanto Offline as it builds now: the served /quanto-offline.html equals a fresh `npm run offline` byte for byte, and a click downloads it as quanto-offline.html with the download motion', async ({ page, request }) => {
+  test.setTimeout(120_000);
+  await page.goto('/');
+  const dl = offlineCard(page).getByRole('link', { name: 'Download Quanto Offline' });
+  await expect(dl).toHaveAttribute('href', OFFLINE_PATH);
+  const res = await request.get(OFFLINE_PATH);
+  expect(res.status()).toBe(200);
+  const served = await res.body();
+  expect(sha256hex(served), 'the served offline file is not a fresh `npm run offline` (build the site again)').toBe(sha256hex(freshOffline()));
+  const download = page.waitForEvent('download');
+  await dl.click();
+  expect((await download).suggestedFilename()).toBe('quanto-offline.html');
+  await expect(dl).toHaveClass(/\bis-done\b/);
+  await expect(offlineCard(page).locator('.dl-note')).toHaveText(/^Download started/);
+});
+
+test("the sha256 shown with the offline download is the served file's own, in full: Copy copies it, the hint gives the file's size, and the card says how to check it (shasum -a 256 quanto-offline.html)", async ({ page, request, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  const served = await (await request.get(OFFLINE_PATH)).body();
+  const want = sha256hex(served);
+  await page.goto('/');
+  const card = offlineCard(page);
+  await expect(card.locator('.sha')).toHaveText(want);
+  await expect(card.locator('.hint')).toContainText(`${Math.round(served.length / 1024)} KB`);
+  await expect(card).toContainText('shasum -a 256 quanto-offline.html');
+  const copy = card.getByRole('button', { name: 'Copy sha256 of Quanto Offline' });
+  await copy.click();
+  await expect(copy).toHaveAttribute('data-state', 'copied');
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(want);
+});
+
+test('"Spend from cold": four steps in order (prepare in the extension, carry it to the offline computer, sign in Quanto Offline, carry it back and send), each marked online or offline, with an arrow from each step to the next; one row left to right on a desktop, top to bottom on a phone', async ({ page }) => {
+  for (const [width, height] of [[1440, 900], [390, 844]] as const) {
+    await page.setViewportSize({ width, height });
+    await page.goto('/');
+    const section = page.locator('section#cold');
+    await expect(section.getByRole('heading', { level: 2 })).toHaveText('Spend from cold');
+    const steps = section.locator('ol.flow > li');
+    await expect(steps).toHaveCount(4);
+    const text = (await steps.allTextContents()).map(oneLine);
+    for (const [i, words] of [
+      [/\bprepare\b/i, /\bextension\b/i],
+      [/\bcarry\b/i, /offline computer/i],
+      [/\bsign\b/i, /Quanto Offline/],
+      [/\bback\b/i, /\bsends?\b/i, /\bextension\b/i],
+    ].entries())
+      for (const w of words) expect(text[i], `step ${i + 1}`).toMatch(w);
+    const where = (await steps.locator('.where').allTextContents()).map(oneLine);
+    expect(where).toHaveLength(4);
+    expect(where[0]).toMatch(/^Online\b/);
+    expect(where[2]).toMatch(/^Offline\b/);
+    expect(where[3]).toMatch(/^Online\b/);
+    const boxes = await Promise.all((await steps.all()).map(async (s) => (await s.boundingBox())!));
+    const hops = section.locator('ol.flow .hop');
+    await expect(hops).toHaveCount(3);
+    for (let i = 0; i < 3; i++) {
+      const [a, b] = [boxes[i], boxes[i + 1]];
+      await expect(hops.nth(i)).toBeVisible();
+      const hop = (await hops.nth(i).boundingBox())!;
+      const [hx, hy] = [hop.x + hop.width / 2, hop.y + hop.height / 2];
+      if (width >= 1100) {
+        expect(Math.abs(a.y - b.y), `step ${i + 2} beside step ${i + 1}`).toBeLessThanOrEqual(1);
+        expect(b.x, `step ${i + 2} right of step ${i + 1}`).toBeGreaterThan(a.x + a.width - 1);
+        expect(hx, `arrow ${i + 1} between the steps`).toBeGreaterThanOrEqual(a.x + a.width * 0.5);
+        expect(hx, `arrow ${i + 1} between the steps`).toBeLessThanOrEqual(b.x + b.width * 0.5);
+      } else {
+        expect(b.y, `step ${i + 2} under step ${i + 1}`).toBeGreaterThan(a.y + a.height - 1);
+        expect(Math.abs(a.x - b.x)).toBeLessThanOrEqual(1);
+        expect(hy, `arrow ${i + 1} between the steps`).toBeGreaterThanOrEqual(a.y + a.height * 0.5);
+        expect(hy, `arrow ${i + 1} between the steps`).toBeLessThanOrEqual(b.y + b.height * 0.5);
+      }
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth), `no sideways scroll at ${width} px`).toBeLessThanOrEqual(width);
+  }
+});
+
+test("/privacy covers Quanto Offline: it makes no network requests, keeps its recovery phrase in that browser's storage encrypted with your password, and what it signs reaches the network only when you carry it to the extension", async ({ page }) => {
+  await page.goto('/privacy');
+  const card = page.locator('main .card');
+  await expect(card.getByRole('heading', { level: 2, name: 'Quanto Offline' })).toBeVisible();
+  const text = oneLine(await card.innerText());
+  for (const fact of [
+    /Quanto Offline[^.]* makes no network requests/,
+    /Quanto Offline[^.]* recovery phrase[^.]* in that browser's storage, encrypted with your password/,
+    /only when you carry it to the extension/,
+  ])
+    expect(text).toMatch(fact);
+  await expect(page.locator('main .intro')).toContainText('Quanto Offline');
 });
 
 test('limits box: all 5 limits from DECISION.md section 2, word for word, in order, with the two removals (no "unaudited", no "independent review"); no line about Solana\'s network itself', async ({ page }) => {

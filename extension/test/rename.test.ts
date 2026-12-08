@@ -1,7 +1,7 @@
 // The Quanto rename: the extension is named "Quanto (mainnet beta)" (the constant plus the manifest name, and the same in the popup
 // header); the internal ids and storage keys are unchanged, so existing installs and restore are not affected. Expected values: the
-// names are the release's chosen names; every storage key, address and key derivation below is what v0.1.1 (aed8dbc, the release
-// before the rename) gives for the same phrase, read by running v0.1.1's own code in a worktree of aed8dbc; the Wallet addresses are
+// names are the release's chosen names; every storage key, address and key derivation below is what v0.1.1 (the release
+// before the rename) gives for the same phrase, read by running v0.1.1's own code; the Wallet addresses are
 // also solana-keygen's (test/payer.test.ts).
 // The phrases are BIP-39's published test vectors: throwaway, never used for funds.
 import { afterEach, describe, expect, it, vi } from "vitest";

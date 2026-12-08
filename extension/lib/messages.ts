@@ -29,7 +29,50 @@ export type Request =
   /** What a send would do, as the worker decodes and checks it; nothing is signed. The popup's review screen shows it. */
   | { type: "review"; kind: Review["kind"]; to: string; lamports?: string }
   | { type: "activity" }
-  | { type: "limits" };
+  | { type: "limits" }
+  // The cold vault: its seed words stay on an offline computer (Quanto Offline signs); this device watches its address and sends
+  // what was signed there, the fee paid by the Wallet. No secret of it is ever here.
+  /** What adding this cold vault does: `text` is Quanto Offline's setup code, or the address of a cold vault already set up. Nothing is
+   *  sent. */
+  | { type: "coldCheck"; text: string }
+  /** Add it: the Wallet pays and sends its setup (unless it is set up already), then this device watches it. */
+  | { type: "coldAdd"; text: string }
+  | { type: "coldDeposit"; lamports: string }
+  /** The request for a spend from the cold vault, for Quanto Offline to sign; the Wallet will pay the fee. Nothing is signed here. */
+  | { type: "coldPrepare"; to: string; lamports: string }
+  /** Quanto Offline's signature: checked against the request prepared here, then sent at once. */
+  | { type: "coldImport"; text: string };
+
+/** What adding a cold vault does (coldCheck). */
+export interface ColdCheck {
+  address: string;
+  /** Already set up on chain: adding it sends nothing. */
+  setUp: boolean;
+  /** What the Wallet pays to set it up, lamports: what stays locked in the vault account for good, and the network fee (both 0 when it
+   *  is set up already). */
+  locked: number;
+  fee: number;
+}
+
+/** A spend from the cold vault, prepared here and waiting for Quanto Offline's signature. */
+export interface ColdPrepared {
+  to: string;
+  lamports: string;
+  /** The network fee the Wallet pays to send it, lamports. */
+  fee: number;
+  feePayer: string;
+  /** The request on one line (Copy, the QR code) and as the .json file. */
+  text: string;
+  json: string;
+}
+
+/** A signed spend from the cold vault, sent (coldImport). txid "" when it had landed already. */
+export interface ColdSent {
+  txid: string;
+  to: string;
+  lamports: string;
+  url: string;
+}
 
 /** What a new wallet shows once, on its recovery phrase screen, and the popup holds only while that screen is open. */
 export interface Created {
@@ -77,6 +120,22 @@ export interface Home {
     /** The live key's root (the one on chain). */
     root: string;
   };
+  /** The cold vault this device watches (its address only), or null. */
+  cold: {
+    address: string;
+    /** open: set up on chain; closed: sent all (never used again); none: not on chain. */
+    state: "none" | "open" | "closed";
+    lamports: number;
+    /** Most a spend can move and keep it open: its balance less the rent-exempt minimum. */
+    sendable: number;
+    rent: number;
+    /** Deposit's Max into it: the Wallet's balance less the fee reserve. */
+    maxDeposit: number;
+    /** Its root on chain (hex), or "". */
+    root: string;
+    /** The last spend prepared here that still waits for its signature (the vault has not moved since), or null. */
+    prepared: ColdPrepared | null;
+  } | null;
 }
 
 /** The review before every signature (audit M4): the popup signs only after the person confirms exactly this. */

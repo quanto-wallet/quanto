@@ -2,7 +2,8 @@
 // site is built from real values, never typed by hand: the program id and its pinned build (clusters.json), the
 // ProgramData address (derived from the program id, network.mjs), the deploy transaction (clusters.json
 // mainnet.program.deployTx), the sha256 of the very extension zip this site serves (public/2048bit-extension.zip, put
-// there by scripts/copy-extension-zip.mjs just before the build), WinterWallet's pinned commit
+// there by scripts/copy-extension-zip.mjs just before the build), the two ways to keep it and the size, sha256 and
+// Content-Security-Policy of the very offline file this site serves (src/offline.ts), WinterWallet's pinned commit
 // (vendor/winterwallet/PINNED.txt), the one command that rebuilds the program from the source (REBUILD, the README's own)
 // and the limits box's words (honest.ts). They are about the mainnet beta, so only the
 // mainnet build has them (VERIFY is null on devnet). /verify.txt serves PROMPT and /verify.json serves VERIFY
@@ -15,6 +16,7 @@ import extension from '../../extension/package.json';
 import { BRAND, DESCRIPTOR } from './brand';
 import { MAINNET_LIMITS } from './honest';
 import { SITE_URL, SOURCE_URL } from './links';
+import { OFFLINE, OFFLINE_NAME } from './offline';
 
 const NET = __NETWORK__;
 const ZIP = 'public/2048bit-extension.zip';
@@ -42,6 +44,14 @@ function facts() {
   return {
     name: BRAND,
     what: `${BRAND}, ${DESCRIPTOR}: a Chrome extension for Solana with an ordinary wallet account and a vault whose spends are signed with hash-based one-time keys (Winternitz, SHA-256) and checked by an on-chain program.`,
+    // The two ways to keep it, as the website's "Two ways to keep it" names them.
+    modes: [
+      { name: 'In your browser', what: 'the extension keeps the recovery phrase, encrypted with a password, and signs each spend itself.' },
+      {
+        name: 'Offline cold vault',
+        what: `${OFFLINE_NAME}, one HTML file used on a computer that stays offline, keeps the cold vault's recovery phrase and signs each spend; the extension holds only the vault's address, prepares each spend as a request, and sends the signature that comes back.`,
+      },
+    ],
     status: 'Mainnet beta',
     website: SITE_URL,
     program: {
@@ -69,6 +79,17 @@ function facts() {
       size: zip.length,
       sha256: createHash('sha256').update(zip).digest('hex'),
       check: 'download it, then: shasum -a 256 2048bit-extension.zip',
+    },
+    offline: {
+      name: OFFLINE_NAME,
+      url: `${SITE_URL}${OFFLINE.path}`,
+      version: extension.version,
+      size: OFFLINE.size,
+      sha256: OFFLINE.sha256,
+      check: `download it, then: ${OFFLINE.check}`,
+      rebuild: `in the source: ${OFFLINE.rebuild} (offline/README.md), which prints the sha256`,
+      csp: OFFLINE.csp,
+      cspCheck: 'open the downloaded file in a text editor and read the Content-Security-Policy meta tag at the top of its <head>',
     },
     upstream: { name: 'WinterWallet', licence: 'MIT', url: pinnedField('URL'), commit: pinnedField('Commit') },
     source: {
@@ -104,6 +125,15 @@ function render(v: ReturnType<typeof facts>) {
       ? [[`The extension download ${v.extension.url} (version ${v.extension.version}, ${n(v.extension.size)} bytes) has sha256 ${v.extension.sha256}.`, v.extension.check] as [string, string]]
       : []),
     [
+      `The offline cold vault's file ${v.offline.url} (${v.offline.name}, version ${v.offline.version}, ${n(v.offline.size)} bytes) has sha256 ${v.offline.sha256}.`,
+      v.offline.check,
+      `Rebuild it ${v.offline.rebuild}, and compare.`,
+    ],
+    [
+      `${v.offline.name}'s Content-Security-Policy, a meta tag in its <head> before any style or script, is: ${v.offline.csp}`,
+      v.offline.cspCheck,
+    ],
+    [
       `Built on ${v.upstream.name} (${v.upstream.licence}): ${v.upstream.url} at commit ${v.upstream.commit}, with the changes listed, each with its reason, in docs/CHANGES-FROM-UPSTREAM.md of the source.`,
       `compare vendor/winterwallet in the source with that commit`,
     ],
@@ -115,6 +145,9 @@ function render(v: ReturnType<typeof facts>) {
     HOW,
     '',
     `What it is: ${v.what} Status: ${v.status}. Website: ${v.website}`,
+    '',
+    'Two ways to keep it:',
+    ...v.modes.map((m) => `- ${m.name}: ${m.what}`),
     '',
     'Claims:',
     ...claims.flatMap(([claim, check, more], i) => [`${i + 1}. ${claim}`, `   Check: ${check}`, ...(more ? [`   ${more}`] : [])]),

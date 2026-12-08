@@ -4,7 +4,7 @@
 // same phrase again, only while the wallet is unlocked (locked: the password first). Home reads the same mark (the e2e checks the line).
 // The worker (lib/wallet.ts handle) runs on WXT's fake browser (an in-memory chrome.storage); nothing here touches a network. Expected
 // values: the phrase sealed on this device (lib/seal.ts unseal), the Wallet's private key for it (lib/payer.ts, checked against
-// solana-keygen in test/private-key.test.ts), and a v0.1.1 install's storage (one key, qwallet:sealed: aed8dbc's lib/wallet.ts).
+// solana-keygen in test/private-key.test.ts), and a v0.1.1 install's storage (one key, qwallet:sealed: the only thing v0.1.1's lib/wallet.ts stored).
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fakeBrowser } from "wxt/testing/fake-browser";
 import type { Created } from "../lib/messages";

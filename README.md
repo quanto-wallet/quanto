@@ -74,9 +74,19 @@ scripts/check-build.sh          # rebuilds the program from a clean copy: sha256
   same bytes as on chain.
 - **The extension**: the mainnet build takes its RPC URL as an input, `WXT_MAINNET_RPC`, and compiles it in (the
   extension talks to that one RPC, and its manifest allows only that host). So the zip's bytes depend on the URL: the
-  same tree and the same URL give the same zip, byte for byte. The published zips were built with the project's own RPC
-  URL, which is not in this repository, so their exact hashes rebuild only with that URL. An RPC URL can carry an API
-  key: keep it in your shell, never in a committed file or a log.
+  same tree and the same URL give the same zip, byte for byte. The published zips were built with the extension's own RPC
+  URL. That URL, with its API key, is inside every published zip: a browser extension that talks to an RPC must carry its
+  address, so this key is public by design. It is a separate key from the website's, limited in the RPC provider's
+  settings. It is not in this repository, so the published hashes rebuild only with that URL (it can be read from the
+  published zip's `background.js`). Your own RPC URL may carry a private API key: keep it out of committed files and logs.
+- **The website's RPC, `/rpc`**: the website serves a mainnet RPC at `https://twentyfortyeightbit.pages.dev/rpc`
+  (`site/functions/rpc.js`, a Cloudflare Pages Function), so a build pointed at it (`WXT_MAINNET_RPC` or
+  `SITE_MAINNET_RPC` set to that URL) carries no provider key. It forwards a POST JSON-RPC call, or a batch of up to 20,
+  to the provider's URL, a secret kept by Cloudflare that is never in this repository or a build: only the 12 methods the
+  extension, the core and the site call, only for the website, its mainnet build served locally for its tests and
+  extension pages, without the caller's origin or IP, and no answer names the provider's URL. The site's mainnet build
+  compiles it into `site/dist-mainnet/`, so deploying that folder (`wrangler pages deploy`) serves `/rpc` with the pages;
+  `site/README.md` has the secret, the check (`npm run test:rpc`) and the deploy.
 
 ## Settings (environment variables)
 
@@ -98,9 +108,11 @@ scripts/check-build.sh          # rebuilds the program from a clean copy: sha256
   withdrawals, replayed and tampered spends refused by the program, restore, close. It needs `QW_DEVNET_FEE_PAYER`.
   With `PRACTICE_RPC=http://127.0.0.1:<port>` it runs on a local `solana-test-validator` instead.
 - `node core/practice/run.mjs`: the wallet-safety tests on a local validator.
-- `node extension/e2e/run.mjs [--mainnet-rules | --devnet]`: the built extension end to end in Chromium (Playwright), on
-  a local validator, or on real devnet with `--devnet`. It deletes its builds when the extension's code has uncommitted
-  changes, so run it on committed code.
+- `node extension/e2e/run.mjs [--mainnet-rules | --devnet] [--grep <test title words>]`: the built extension end to end in
+  Chromium (Playwright), on a local validator, or on real devnet with `--devnet`. Its cold vault test runs the real
+  Quanto Offline file, built from the same commit, in a second browser with the network off (every request blocked and
+  counted: none), next to the extension. It deletes its builds when the code has uncommitted changes, so run it on
+  committed code.
 - `cd program-tests && cargo test`: the program's exploit tests in LiteSVM, each asserting the exploit is refused.
 - `cd site && npm ci && npm test`: both website builds (devnet and mainnet beta) and their Playwright tests.
 
@@ -111,16 +123,17 @@ Mainnet beta. Read these before you put real SOL in it.
 1. Keep only a small fee balance in the Wallet account; the vault's protection does not depend on it. The Wallet is an ordinary Solana account that pays the fees, so only that balance is at risk, not the vault.
 2. Keep your savings in the vault. Money sent out of it to a normal address is under ordinary keys again the moment it lands.
 3. Strength is about 88 bits against a quantum attacker (176-bit digest, chosen to fit a transaction). Not a NIST-standard scheme.
-4. Use your seed words on one device at a time. Each key signs once and the wallet enforces this, but two devices at once could sign two different things with one key, which can lose the funds.
+4. Use your seed words on one device at a time. Each key signs once and the wallet enforces this, but two devices at once could sign two different things with one key, which can lose the funds. With a cold vault, send each signed spend before you sign anything on another computer.
 
 ## Repository
 
 | Folder | What |
 |---|---|
 | `signer/` | WinterWallet's Rust signing crate, compiled to WebAssembly |
-| `core/` | the vault and the one-time rule (a key is marked used before its signature leaves the device) |
-| `extension/` | the Chrome extension (WXT, React, Manifest V3) |
-| `site/` | the website (Astro), one static page per network |
+| `core/` | the vault and the one-time rule (a key is marked used before its signature leaves the device), and the offline cold vault's request and response format (`core/PROGRAM.md`) |
+| `extension/` | the Chrome extension (WXT, React, Manifest V3); it also watches a cold vault, prepares its spends and sends the signatures made offline |
+| `offline/` | Quanto Offline, the offline cold vault's side: one self-contained HTML file for a computer that stays offline (`offline/README.md`) |
+| `site/` | the website (Astro), one static page per network; its build also builds Quanto Offline and serves it with its sha256 |
 | `vendor/winterwallet/` | the program, its SDK and its tests (`PINNED.txt` says what changed) |
 | `program-tests/` | LiteSVM tests of the compiled program |
 | `scripts/` | `verify-build.sh` (the program rebuilt in Docker and compared with mainnet), `check-build.sh` (the same rebuild with locally installed Solana tools), `deploy-mainnet.sh` (the deploy, done once) |

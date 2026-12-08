@@ -934,3 +934,32 @@ details.more summary {
 details.more .facts {
   margin-top: var(--space-2);
 }
+
+/* The cold vault: a solid ink seam (its keys are on an offline computer), its actions on a row of their own */
+.card.vault.cold::before {
+  background: repeating-linear-gradient(180deg, var(--ink) 0 4px, var(--ink-soft) 4px 8px);
+}
+.card.vault.cold.closed::before {
+  background: var(--ink-soft);
+}
+.cold-actions {
+  flex-basis: 100%;
+  gap: 4px;
+}
+.cold-check {
+  display: grid;
+  gap: var(--space-2);
+}
+.steps {
+  margin: 0;
+  padding-left: 1.2em;
+  display: grid;
+  gap: 4px;
+  color: var(--ink-soft);
+  font-size: var(--text-xs);
+}
+/* A spend request is about 1 KB: a denser code, drawn larger */
+canvas.qr.dense {
+  width: 248px;
+  height: 248px;
+}

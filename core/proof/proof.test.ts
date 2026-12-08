@@ -4,6 +4,10 @@
 // Expected values come from the chain (balances, the root in the vault account, the program's own
 // error from program/src/instructions/advance.rs, the loader's authority field) and from
 // WinterWallet's fixture (signer/test/fixture.test.ts runs in the same command).
+// Then the offline cold vault (core/src/cold.ts), on the same chain: other new seed words on the "offline computer" (its own
+// storage, no connection), the online side with only the vault's address and the fee payer; cold Initialize -> deposit -> spend 1
+// (withdraw) -> its replay refused -> a wrong signature refused -> spend 2 (send all to the fee payer, which is then one of the signed
+// accounts). Every text between the two sides goes through the cold format.
 // PLANT=flip|nosave plants a bug for the saved RED run; never set by default.
 // PRACTICE_RPC=<local validator URL> is a $0 rehearsal that skips the devnet lock; never saved as proof.
 import { mkdtempSync, readFileSync } from "node:fs";
@@ -19,7 +23,29 @@ import {
   withComputeBudget,
 } from "../../vendor/winterwallet/sdk/ts/src/index.ts";
 import { findPosition, generateMnemonic, root, sign, verify } from "qwallet-signer";
-import { DEVNET_PROGRAM_ID, Vault, connectDevnet, signOnce, toHex, vaultKeys, waitLanded, type Storage } from "../src/index.ts";
+import {
+  DEVNET_PROGRAM_ID,
+  Vault,
+  coldApply,
+  coldDeposit,
+  coldInitialize,
+  coldJson,
+  coldRequest,
+  coldSetup,
+  coldSign,
+  coldText,
+  coldVault,
+  connectDevnet,
+  fromHex,
+  parseColdResponse,
+  signOnce,
+  spendPlan,
+  toHex,
+  vaultKeys,
+  waitLanded,
+  type ColdKeys,
+  type Storage,
+} from "../src/index.ts";
 import { JsonFileStorage, initSigner } from "../src/node.ts";
 import clusters from "../../clusters.json" with { type: "json" };
 
@@ -289,5 +315,114 @@ describe("proof: vault on devnet, one-time keys, our immutable program", { timeo
     const authority = programData!.data[12] === 0 ? "none" : new PublicKey(programData!.data.subarray(13, 45)).toBase58();
     console.log(`upgrade authority of ${WINTERWALLET_PROGRAM_ID.toBase58()}: ${authority}`);
     expect(authority).toBe("none");
+  });
+});
+
+// ---------- the offline cold vault ----------
+const coldWords = generateMnemonic(crypto.getRandomValues(new Uint8Array(32)));
+const coldSignedAt: number[] = [];
+// The offline computer: these words and its own storage (a file, like the offline browser's), and nothing to reach the network with.
+const offline: ColdKeys = {
+  network: clusters.devnet,
+  mnemonic: coldWords,
+  storage: new JsonFileStorage(join(mkdtempSync(join(tmpdir(), "qwallet-cold-")), "offline.json")),
+  signer: {
+    root,
+    findPosition,
+    verify,
+    sign(m: string, w: number, v: number, p: number, digest: Uint8Array) {
+      coldSignedAt.push(p);
+      const signature = sign(m, w, v, p, digest);
+      if (PLANT === "flip") signature[0] ^= 1;
+      return signature;
+    },
+  },
+};
+// The online side: the vault's address (a watch-only vault), the chain, the fee payer.
+const coldAddress = new PublicKey(coldVault(offline).address);
+const online = { connection, network: clusters.devnet, signer: { verify } };
+const coldRoot = (p: number) => toHex(root(coldWords, 0, 0, p));
+const rootAt = async (k: PublicKey) => toHex((await connection.getAccountInfo(k))!.data.subarray(32, 64));
+const coldReceiver = Keypair.generate().publicKey;
+const coldTx: Record<string, string> = {};
+console.log(`cold vault ${coldAddress.toBase58()}  cold receiver ${coldReceiver.toBase58()}`);
+
+describe("proof: the offline cold vault on devnet, one-time keys signed offline, sent online", { timeout: 300_000 }, () => {
+  step("cold Initialize: the offline side signs key 0's setup; the online side pays and sends it; the vault's root on chain is key 1's", async () => {
+    const setup = coldText(await coldInitialize(offline));
+    coldTx["cold setup"] = await coldSetup({ ...online, payer, response: setup });
+    console.log(`cold setup: tx ${coldTx["cold setup"]}`);
+    expect(await rootAt(coldAddress)).toBe(coldRoot(1));
+  });
+
+  step("deposit 0.01 SOL into the cold vault from the fee payer", async () => {
+    const before = await lamportsOf(coldAddress);
+    await coldDeposit({ ...online, payer, vault: coldAddress, lamports: DEPOSIT });
+    expect((await lamportsOf(coldAddress)) - before).toBe(DEPOSIT);
+  });
+
+  let spend1 = "";
+  step("cold spend 1 (key 1): made online, signed offline, sent online; the same request again gets the saved signature; a different spend at key 1 is refused offline; (a) receiver +exact; (b) root -> key 2", async () => {
+    const withdraw = (lamports: bigint) => coldRequest({ ...online, vault: coldAddress, feePayer: payer.publicKey, spend: { kind: "withdraw", receiver: coldReceiver.toBase58(), lamports: lamports.toString() } });
+    const request = coldJson(await withdraw(WITHDRAW_1));
+    spend1 = coldText(await coldSign(offline, request));
+    expect(coldText(await coldSign(offline, request))).toBe(spend1);
+    await expect(coldSign(offline, coldText(await withdraw(WITHDRAW_1 + 1n)))).rejects.toThrow(/key 1 of this vault already signed a different spend/);
+    expect(coldSignedAt).toEqual([0, 1]);
+    const before = await lamportsOf(coldReceiver);
+    coldTx["cold spend 1"] = await coldApply({ ...online, payer, request, response: spend1 });
+    console.log(`cold spend 1: tx ${coldTx["cold spend 1"]}`);
+    expect((await lamportsOf(coldReceiver)) - before).toBe(WITHDRAW_1);
+    expect(await rootAt(coldAddress)).toBe(coldRoot(2));
+  });
+
+  step("(c) cold spend 1 replayed with a fresh blockhash: refused by the program (MissingRequiredSignature)", async () => {
+    const landed = sends.filter((s) => s.winternitz === parseColdResponse(spend1).signature).at(-1)!;
+    const receiverBefore = await lamportsOf(coldReceiver);
+    const { txid, err } = await sendAsOutsider(Transaction.from(landed.raw).instructions);
+    console.log(`cold replay: tx ${txid} err ${JSON.stringify(err)}`);
+    expect(withoutStacks(err)).toEqual(REFUSED);
+    expect(await lamportsOf(coldReceiver)).toBe(receiverBefore);
+    expect(await rootAt(coldAddress)).toBe(coldRoot(2));
+  });
+
+  step("cold spend 2 (key 2) = send all to the fee payer (Close; the fee payer is one of the signed accounts, signer and writable): its signature with one byte changed is refused online before paying and by the program when an outsider sends it (MissingRequiredSignature); the right one lands; the vault stays, closed for ever, with its rent", async () => {
+    const request = coldText(await coldRequest({ ...online, vault: coldAddress, feePayer: payer.publicKey, spend: { kind: "close", receiver: payer.publicKey.toBase58() } }));
+    const response = await coldSign(offline, request);
+    expect(response.position).toBe(2);
+    const wrong = fromHex(response.signature);
+    wrong[0] ^= 1;
+    await expect(coldApply({ ...online, payer, request, response: { ...response, signature: toHex(wrong) } })).rejects.toThrow(/does not verify/);
+    const plan = spendPlan(DEVNET_PROGRAM_ID, payer.publicKey, coldAddress, { kind: "close", receiver: payer.publicKey.toBase58() }, fromHex(response.newRoot));
+    const { txid, err } = await sendAsOutsider(plan.withComputeBudget(wrong));
+    console.log(`cold wrong signature: tx ${txid} err ${JSON.stringify(err)}`);
+    expect(withoutStacks(err)).toEqual(REFUSED);
+    expect(await rootAt(coldAddress)).toBe(coldRoot(2));
+
+    const rent = BigInt(await connection.getMinimumBalanceForRentExemption(WALLET_ACCOUNT_LEN));
+    const inVault = await lamportsOf(coldAddress);
+    const before = await lamportsOf(payer.publicKey);
+    coldTx["cold spend 2"] = await coldApply({ ...online, payer, request, response: coldJson(response) });
+    console.log(`cold spend 2: tx ${coldTx["cold spend 2"]}`);
+    const closed = await connection.getAccountInfo(coldAddress);
+    expect(closed!.owner.equals(WINTERWALLET_PROGRAM_ID)).toBe(true);
+    expect(BigInt(closed!.lamports)).toBe(rent);
+    expect(await rootAt(coldAddress)).toBe(toHex(CLOSED_ROOT));
+    const tx = await connection.getTransaction(coldTx["cold spend 2"], { commitment: "confirmed", maxSupportedTransactionVersion: 0 });
+    expect((await lamportsOf(payer.publicKey)) - before).toBe(inVault - rent - BigInt(tx!.meta!.fee));
+  });
+
+  step("cold: every send <= 1232 bytes, compute units recorded; each cold key signed once", async () => {
+    console.log("step         | bytes (on chain) | compute units | fee (lamports)");
+    for (const [name, txid] of Object.entries(coldTx)) {
+      const tx = await connection.getTransaction(txid, { commitment: "confirmed", maxSupportedTransactionVersion: 0 });
+      const bytes = 1 + 64 * tx!.transaction.signatures.length + tx!.transaction.message.serialize().length;
+      console.log(`${name.padEnd(12)} | ${bytes} | ${tx!.meta!.computeUnitsConsumed} | ${tx!.meta!.fee}`);
+      expect(bytes).toBeLessThanOrEqual(TX_LIMIT);
+    }
+    expect(Object.keys(coldTx)).toEqual(["cold setup", "cold spend 1", "cold spend 2"]);
+    expect(coldSignedAt).toEqual([0, 1, 2]);
+    const spent = payerStart - (await lamportsOf(payer.publicKey));
+    console.log(`fee payer spent ${spent} lamports (${Number(spent) / 1e9} SOL) in all: ${DEPOSIT + WITHDRAW_1} now at the two receivers, the rest fees and the two closed vaults' rent`);
   });
 });

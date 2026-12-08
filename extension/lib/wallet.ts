@@ -4,11 +4,34 @@
 // create, in Settings after the password is given again (reveal), and while the person pastes them to restore.
 // The keys and the state on this device belong to this build's network (extension audit H3): the network's keyWallet picks
 // the keys, the core stores vault state under the network's genesis hash and program id.
+// The cold vault (v0.1.4): its seed words are only on an offline computer, in Quanto Offline. This device keeps its address, sends its
+// setup, deposits into it, prepares each spend as a request for Quanto Offline to sign, and sends the signature that comes back, the
+// fee always paid by the Wallet (core/src/cold.ts, core/PROGRAM.md "The offline cold vault").
 import init, { findPosition, generateMnemonic, root, sign, verify } from "qwallet-signer";
 // no-inline: the signer is its own file, loaded from the extension (CSP connect-src 'self'), never a data: URL.
 import wasmUrl from "../../signer/pkg/qwallet_signer_bg.wasm?url&no-inline";
 import { PublicKey, SystemProgram, Transaction, type ConfirmedSignatureInfo, type Connection, type Keypair } from "@solana/web3.js";
-import { checkReceiver, programRefusal, sameBytes, toHex, waitLanded, type Storage, type Vault, type WasmSigner } from "qwallet-core";
+import {
+  checkReceiver,
+  coldApply,
+  coldDeposit,
+  coldJson,
+  coldRequest,
+  coldSetup,
+  coldText,
+  parseColdRequest,
+  parseColdResponse,
+  programRefusal,
+  readColdVault,
+  sameBytes,
+  toHex,
+  waitLanded,
+  type ColdRequest,
+  type ColdResponse,
+  type Storage,
+  type Vault,
+  type WasmSigner,
+} from "qwallet-core";
 import clusters from "../../clusters.json" with { type: "json" };
 import { WALLET_ACCOUNT_LEN } from "../../vendor/winterwallet/sdk/ts/src/constants.ts";
 import { withComputeBudget } from "../../vendor/winterwallet/sdk/ts/src/transaction.ts";
@@ -16,7 +39,7 @@ import { browser } from "wxt/browser";
 import { PROGRAM_ID, connect, currentVault, explorerTx, network, ownVaultRefusal, programIsImmutable } from "./chain";
 import { idleLock } from "./idle";
 import { clearLater } from "./clipboard";
-import type { ActivityRow, Created, Home, Limits, Request, Review, Status } from "./messages";
+import type { ActivityRow, ColdCheck, ColdPrepared, ColdSent, Created, Home, Limits, Request, Review, Status } from "./messages";
 import { cluster } from "./network";
 import { feePayer, privateKey } from "./payer";
 import { passwordRefusal } from "./password";
@@ -30,6 +53,10 @@ export const LABELS = "qwallet:labels";
 /** true from create until the person ticks "I saved my recovery phrase": the popup can close on the
  *  recovery phrase screen before the tick (it closes when the person switches to another app to paste); home then shows one line. */
 export const BACKUP_DUE = "qwallet:backupDue";
+/** The cold vault this device watches on this build's network: { address }. Only its address: no secret of it is ever here. */
+export const COLD = `qwallet:${cluster.genesisHash}:${cluster.programId}:cold`;
+/** The spends prepared here for that cold vault that wait for their signature: { request, fee }[], all at its current root. */
+export const COLD_PREPARED = `${COLD}:prepared`;
 /** Only a mark this version set: a wallet made before it (v0.1.1) or restored has none, and gets no reminder. */
 const backupDue = async () => (await extensionStorage.get(BACKUP_DUE)) === true;
 const FEE_ROOM = 50_000; // lamports the Wallet keeps for fees (a transaction here costs 5,000)
@@ -197,6 +224,7 @@ async function home(): Promise<Home> {
   const reserve = feeReserve(walletRent);
   return {
     backupDue: await backupDue(),
+    cold: await coldHome(connection, walletLamports, rent, reserve),
     wallet: {
       address: payer.publicKey.toBase58(),
       lamports: walletLamports,
@@ -262,6 +290,8 @@ async function walletPlan(to: string, lamports: bigint) {
   const receiver = address(to);
   // SOL goes into the vault only through Deposit, which checks the program and the vault's root on chain first.
   notOwnVault(receiver, w, "That is your vault: put SOL in it with Deposit, which checks the vault first");
+  // The same for the cold vault: Deposit checks it is set up and open first.
+  if ((await watched())?.address === receiver.toBase58()) throw new Error("That is your cold vault: put SOL in it with Deposit, which checks it first");
   if (lamports <= 0n) throw new Error("The amount must be more than 0");
   const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash();
   const tx = new Transaction({ feePayer: payer.publicKey, blockhash, lastValidBlockHeight }).add(
@@ -352,23 +382,210 @@ const emptyWarning = (receiver: PublicKey) =>
 
 async function activity(): Promise<ActivityRow[]> {
   const { connection, payer, vault } = await wallet();
-  const [mine, vaults] = await Promise.all([
+  const cold = await watched();
+  const [mine, vaults, colds] = await Promise.all([
     connection.getSignaturesForAddress(payer.publicKey, { limit: 10 }),
     connection.getSignaturesForAddress(vault.address, { limit: 10 }),
+    cold ? connection.getSignaturesForAddress(new PublicKey(cold.address), { limit: 10 }) : [],
   ]);
   const labels = ((await extensionStorage.get(LABELS)) as Record<string, string> | null) ?? {};
-  const all = new Map<string, ConfirmedSignatureInfo>([...mine, ...vaults].map((s) => [s.signature, s]));
+  const all = new Map<string, ConfirmedSignatureInfo>([...mine, ...vaults, ...colds].map((s) => [s.signature, s]));
   const inVault = new Set(vaults.map((s) => s.signature));
+  const inCold = new Set(colds.map((s) => s.signature));
   return [...all.values()]
     .sort((a, b) => b.slot - a.slot)
     .slice(0, 10)
     .map((s) => ({
       signature: s.signature,
-      label: labels[s.signature] ?? (inVault.has(s.signature) ? "Vault activity" : "Wallet activity"),
+      label: labels[s.signature] ?? (inVault.has(s.signature) ? "Vault activity" : inCold.has(s.signature) ? "Cold vault activity" : "Wallet activity"),
       time: s.blockTime ?? null,
       ok: !s.err,
       url: explorerTx(s.signature),
     }));
+}
+
+// ---------- the cold vault: its address, the chain and the Wallet; its seed words are only on the offline computer ----------
+
+/** The cold vault this device watches, or null. */
+async function watched(): Promise<{ address: string } | null> {
+  return ((await extensionStorage.get(COLD)) as { address: string } | null) ?? null;
+}
+
+async function watchedOrRefuse(): Promise<{ address: string }> {
+  const cold = await watched();
+  if (!cold) throw new Error("No cold vault on this device: add one first");
+  return cold;
+}
+
+type Prepared = { request: ColdRequest; fee: number };
+/** The spends prepared here, each request read back through the core's parser: Chrome's storage gives an object back with its keys
+ *  sorted, so a stored request is compared with a signature, and given out again, only in the format's own field order. */
+const preparedList = async () =>
+  (((await extensionStorage.get(COLD_PREPARED)) as Prepared[] | null) ?? []).map(({ request, fee }) => ({ request: parseColdRequest(request), fee }));
+
+function preparedOf({ request, fee }: Prepared): ColdPrepared {
+  const { spend } = request;
+  if (spend.kind !== "withdraw") throw new Error("a cold spend prepared here is a withdraw");
+  return { to: spend.receiver, lamports: spend.lamports, fee, feePayer: request.feePayer, text: coldText(request), json: coldJson(request) };
+}
+
+async function coldHome(connection: Connection, walletLamports: number, rent: number, reserve: number): Promise<Home["cold"]> {
+  const cold = await watched();
+  if (!cold) return null;
+  const chain = await readColdVault({ connection, network: cluster, vault: cold.address }, "confirmed");
+  const open = !!chain && !chain.closed;
+  const root = chain ? toHex(chain.root) : "";
+  // Only a spend prepared at the vault's root now can still be signed and land.
+  const waiting = open ? (await preparedList()).filter((p) => p.request.currentRoot === root).at(-1) : undefined;
+  return {
+    address: cold.address,
+    state: !chain ? "none" : chain.closed ? "closed" : "open",
+    lamports: chain?.lamports ?? 0,
+    sendable: open ? Math.max(0, chain.lamports - rent) : 0,
+    rent,
+    maxDeposit: open ? Math.max(0, walletLamports - reserve) : 0,
+    root,
+    prepared: waiting ? preparedOf(waiting) : null,
+  };
+}
+
+/** The setup code from Quanto Offline (its cold Initialize, checked by the core), or the address of a cold vault already set up; and
+ *  the vault on chain now. Throws why it cannot be added. */
+async function coldRead(connection: Connection, text: string): Promise<{ address: PublicKey; setup: ColdResponse | null; setUp: boolean }> {
+  const input = text.trim();
+  if (!input) throw new Error("Paste the setup code from Quanto Offline");
+  let setup: ColdResponse | null = null;
+  let vault: PublicKey;
+  if (input.startsWith("{")) {
+    setup = parseColdResponse(input);
+    if (setup.spend.kind !== "create") throw new Error("That is a signed spend, not a setup code: bring it in with Import signature");
+    if (setup.network !== cluster.name || setup.programId !== cluster.programId) {
+      throw new Error(`That setup code is for ${setup.network} (program ${setup.programId}); this wallet is on ${cluster.name}`);
+    }
+    vault = new PublicKey(setup.vault);
+  } else vault = address(input);
+  // Throws if the address holds anything but a vault of this network's program.
+  const chain = await readColdVault({ connection, network: cluster, vault }, "confirmed");
+  if (chain?.closed) throw new Error("That cold vault is closed: it is never used again");
+  if (!chain && !setup) throw new Error("No cold vault is set up at that address yet: paste its setup code from Quanto Offline");
+  return { address: vault, setup: chain ? null : setup, setUp: !!chain };
+}
+
+/** What the Wallet needs to set up a cold vault: the account's rent-exempt minimum (it stays in the vault) and the fee reserve, which
+ *  also pays this setup's fee. */
+async function setupNeed(connection: Connection): Promise<{ locked: number; need: bigint }> {
+  const { vault: locked, wallet: walletRent } = await rents(connection);
+  return { locked, need: BigInt(locked + feeReserve(walletRent)) };
+}
+
+/** This wallet's own Vault (now or closed) is never added as a cold vault: its words restored in Quanto Offline give the same vault,
+ *  and its one-time keys would then sign in two places. */
+const OWN_VAULT = "That is this wallet's own Vault, already here: a cold vault needs its own recovery phrase in Quanto Offline";
+
+async function coldCheck(text: string): Promise<ColdCheck> {
+  const w = await wallet();
+  const { connection } = w;
+  const { address: vault, setUp } = await coldRead(connection, text);
+  notOwnVault(vault, w, OWN_VAULT);
+  const locked = setUp ? 0 : (await setupNeed(connection)).locked;
+  return { address: vault.toBase58(), setUp, locked, fee: setUp ? 0 : SIGNATURE_FEE };
+}
+
+/** Add the cold vault: the Wallet pays and sends its setup (key 0's signature, made offline) unless it is set up already; then this
+ *  device watches it. Returns the setup's txid, or "" when nothing was sent. */
+async function coldAdd(text: string): Promise<string> {
+  const w = await wallet();
+  const { connection, payer } = w;
+  await programOk(connection);
+  const { address: vault, setup } = await coldRead(connection, text);
+  notOwnVault(vault, w, OWN_VAULT);
+  let txid = "";
+  if (setup) {
+    const { need } = await setupNeed(connection);
+    const balance = await connection.getBalance(payer.publicKey);
+    if (BigInt(balance) < need) throw new Error(`The Wallet has ${exactSol(balance)} SOL; setting up the cold vault needs ${exactSol(need)} SOL with fees`);
+    txid = await coldSetup({ connection, network: cluster, payer, signer: { verify }, response: setup });
+    await label(txid, "Cold vault set up · key 0 signed offline");
+  }
+  await extensionStorage.set(COLD, { address: vault.toBase58() });
+  await extensionStorage.set(COLD_PREPARED, []);
+  return txid;
+}
+
+async function coldDepositTo(lamports: bigint): Promise<string> {
+  const { connection, payer } = await wallet();
+  await programOk(connection);
+  const cold = await watchedOrRefuse();
+  if (lamports <= 0n) throw new Error("The amount must be more than 0");
+  // The Wallet keeps the fee reserve: it pays the fee of every cold vault spend too (home's cold.maxDeposit).
+  const { wallet: walletRent } = await rents(connection);
+  const need = lamports + BigInt(feeReserve(walletRent));
+  const balance = await connection.getBalance(payer.publicKey);
+  if (BigInt(balance) < need) throw new Error(`The Wallet has ${exactSol(balance)} SOL; this needs ${exactSol(need)} SOL with fees`);
+  const txid = await coldDeposit({ connection, network: cluster, payer, vault: cold.address, lamports });
+  await label(txid, `Deposit ${exactSol(lamports)} SOL to the cold vault`);
+  return txid;
+}
+
+/** The request for a withdraw from the cold vault, the fee paid by the Wallet: checked here as a vault send is (the receiver, the
+ *  amount, the program), kept until its signature comes back, and given as text and .json. Nothing is signed. */
+async function coldPrepare(to: string, lamports: bigint): Promise<ColdPrepared> {
+  const w = await wallet();
+  const { connection, payer } = w;
+  await programOk(connection);
+  const cold = await watchedOrRefuse();
+  const receiver = address(to);
+  notOwnVault(receiver, w, "That is your Vault: put SOL in it with Deposit, which checks it first");
+  if (receiver.toBase58() === cold.address) throw new Error("The receiver is the cold vault itself");
+  if (lamports <= 0n) throw new Error("The amount must be more than 0");
+  const chain = await readColdVault({ connection, network: cluster, vault: cold.address }, "finalized");
+  if (!chain) throw new Error("The cold vault is not set up on chain yet");
+  if (chain.closed) throw new Error("The cold vault is closed: it is never used again");
+  // The same checks as a vault send, in plain words; the core's coldRequest runs them again.
+  const check = await checkReceiver(connection, receiver, PROGRAM_ID);
+  if (check.refusal) throw new Error(`Refused before signing: ${check.refusal}`);
+  const [walletLamports, { vault: rent }, { blockhash }] = await Promise.all([connection.getBalance(payer.publicKey), rents(connection), connection.getLatestBlockhash()]);
+  await feeCheck(walletLamports);
+  const most = BigInt(chain.lamports - rent);
+  if (lamports > most) throw new Error(`The cold vault can send up to ${exactSol(most > 0n ? most : 0n)} SOL`);
+  const probe = new Transaction({ feePayer: payer.publicKey, recentBlockhash: blockhash }).add(...withComputeBudget([]));
+  const fee = await probe.getEstimatedFee(connection);
+  if (fee === null) throw new Error("The network gave no fee for this send; try again");
+  const request = await coldRequest({
+    connection,
+    network: cluster,
+    vault: cold.address,
+    feePayer: payer.publicKey,
+    spend: { kind: "withdraw", receiver: receiver.toBase58(), lamports: lamports.toString() },
+  });
+  // Every request at this root stays until one is signed and sent (the offline side signs only one spend per key); the oldest go.
+  const kept = (await preparedList()).filter((p) => p.request.currentRoot === request.currentRoot && coldText(p.request) !== coldText(request));
+  await extensionStorage.set(COLD_PREPARED, [...kept, { request, fee }].slice(-10));
+  return preparedOf({ request, fee });
+}
+
+/** Quanto Offline's signature: it must answer a request prepared here (the core checks the request, the digest and the signature
+ *  against the vault's current root); then it is sent at once, the fee paid by the Wallet, and this returns once it is final. */
+async function coldImport(text: string): Promise<ColdSent> {
+  const { connection, payer } = await wallet();
+  await programOk(connection);
+  const cold = await watchedOrRefuse();
+  if (!text.trim()) throw new Error("Paste the signature from Quanto Offline, or choose its file");
+  const response = parseColdResponse(text);
+  if (response.spend.kind === "create") throw new Error("That is a setup code, not a signed spend: add it with Add a cold vault");
+  if (response.vault !== cold.address) throw new Error(`That signature is for the cold vault ${response.vault}, not for this device's ${cold.address}; nothing is sent`);
+  const prepared = await preparedList();
+  const answers = (r: ColdRequest) => r.currentRoot === response.currentRoot && r.feePayer === response.feePayer && JSON.stringify(r.spend) === JSON.stringify(response.spend);
+  // No request of this device's answers it: the core says how the latest one differs.
+  const request = (prepared.find((p) => answers(p.request)) ?? prepared.at(-1))?.request;
+  if (!request) throw new Error("No spend from the cold vault was prepared on this device: prepare it here first; nothing is sent");
+  await feeCheck(await connection.getBalance(payer.publicKey));
+  // Once it has landed, the same signature again sends nothing and gives "" (the core reads the chain first); a request at an older
+  // root is no longer shown (home) and goes at the next Prepare.
+  const txid = await coldApply({ connection, network: cluster, payer, signer: { verify }, request, response });
+  const spend = request.spend as { receiver: string; lamports: string };
+  await label(txid, `Sent ${exactSol(BigInt(spend.lamports))} SOL from the cold vault · key ${response.position}`);
+  return { txid, to: spend.receiver, lamports: spend.lamports, url: txid ? explorerTx(txid) : "" };
 }
 
 export async function handle(req: Request): Promise<unknown> {
@@ -459,5 +676,15 @@ export async function handle(req: Request): Promise<unknown> {
       return activity();
     case "limits":
       return { immutable: await programIsImmutable(await rpc()), program: PROGRAM_ID.toBase58() } satisfies Limits;
+    case "coldCheck":
+      return coldCheck(req.text);
+    case "coldAdd":
+      return oneAtATime(() => coldAdd(req.text));
+    case "coldDeposit":
+      return oneAtATime(() => coldDepositTo(BigInt(req.lamports)));
+    case "coldPrepare":
+      return oneAtATime(() => coldPrepare(req.to, BigInt(req.lamports)));
+    case "coldImport":
+      return oneAtATime(() => coldImport(req.text));
   }
 }

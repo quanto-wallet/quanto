@@ -120,6 +120,10 @@ async function patient<T>(read: () => Promise<T>): Promise<T> {
 
 const statePrefix = (n: Network) => `qwallet:${n.genesisHash}:${n.programId}`;
 
+/** Where the one-time rule's record of vault `id` (key 0's root) on `network` is kept: the extension's storage, or the offline
+ *  file's (cold.ts). */
+export const vaultStoreKey = (network: Network, id: Uint8Array): string => `${statePrefix(network)}:vault:${toHex(id)}`;
+
 export class Vault {
   readonly network: Network;
   readonly number: number;
@@ -139,7 +143,7 @@ export class Vault {
     this.keyset = vaultKeys(o.signer, this.network.keyWallet, this.number);
     this.id = this.keyset.root(o.mnemonic, 0);
     [this.address] = findWinterWalletPda(this.programId, this.id);
-    this.storeKey = `${statePrefix(this.network)}:vault:${toHex(this.id)}`;
+    this.storeKey = vaultStoreKey(this.network, this.id);
   }
 
   /** The current vault of these words on this network: the stored number, moved past closed vaults that have a later one on chain
@@ -206,17 +210,7 @@ export class Vault {
   async deposit(lamports: bigint): Promise<string> {
     await this.finishPending();
     await this.currentKey("finalized"); // never pay into a vault whose root is not ours
-    const tx = new Transaction().add(
-      SystemProgram.transfer({ fromPubkey: this.o.payer.publicKey, toPubkey: this.address, lamports }),
-    );
-    const txid = await sendAndConfirmTransaction(this.o.connection, tx, [this.o.payer]);
-    const until = Date.now() + FINAL_MS;
-    for (;;) {
-      const [s] = (await this.o.connection.getSignatureStatuses([txid])).value;
-      if (s?.confirmationStatus === "finalized") return txid;
-      if (Date.now() > until) throw new Error(`deposit ${txid} landed but is not final yet`);
-      await sleep(1000);
-    }
+    return payIn(this.o.connection, this.o.payer, this.address, lamports);
   }
 
   withdraw(receiver: PublicKey, lamports: bigint): Promise<string> {
@@ -285,19 +279,7 @@ export class Vault {
     // Everything that decides whether the payload can land is read at finalized (extension audit H2).
     const { position, chain } = await this.currentKey("finalized");
     if (this.unread === position) throw new Error(`${SENDS_WAIT} (nothing is signed with key ${position} until it can be)`);
-    const receiver = new PublicKey(spend.receiver);
-    if (receiver.equals(this.address)) throw new Error("the receiver is the vault itself");
-    // A key is never spent on a payload the program or the runtime would refuse.
-    const { refusal, empty } = await checkReceiver(connection, receiver, this.programId);
-    if (refusal) throw new Error(refusal);
-    const rent = await connection.getMinimumBalanceForRentExemption(WALLET_ACCOUNT_LEN, "finalized");
-    const most = BigInt(chain.lamports - rent);
-    const lamports = spend.kind === "withdraw" ? BigInt(spend.lamports) : most;
-    // Send all (Close) of a vault that holds only its rent sends 0 and closes it: the program accepts that (the core proof's close).
-    if (spend.kind === "withdraw" && lamports <= 0n) throw new Error("the amount must be more than 0");
-    if (lamports > most) throw new Error(`the vault can send at most ${most} lamports (balance minus rent); use close to send all`);
-    const newAccountMin = await connection.getMinimumBalanceForRentExemption(0, "finalized");
-    if (empty && lamports < BigInt(newAccountMin)) throw new Error(`an empty receiver needs at least ${newAccountMin} lamports`);
+    await checkSpend(connection, this.programId, this.address, chain.lamports, spend);
     const newRoot = this.rootOf(position + 1);
     const digest = await this.plan(spend, newRoot).digest(this.id, chain.root);
     return this.signAndSend(position, digest, spend, newRoot);
@@ -336,46 +318,23 @@ export class Vault {
    *  the chain refused is kept and not sent again on its own (L6). */
   private async send(s: Signed): Promise<string> {
     if (s.refused) throw new Error(refusedText(s));
-    const { connection, payer } = this.o;
-    let txid = "";
-    let error: unknown;
-    for (let attempt = 0; ; attempt++) {
-      if (await this.landed(s, "confirmed")) {
-        await this.settle(s);
-        return txid;
-      }
-      if (attempt === SEND_TRIES) break;
-      let refused: string | null = null;
-      try {
-        const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash();
-        const tx = new Transaction({ feePayer: payer.publicKey, blockhash, lastValidBlockHeight }).add(...this.instructions(s));
-        tx.sign(payer);
-        txid = await connection.sendRawTransaction(tx.serialize());
-        const err = await waitLanded(connection, txid, lastValidBlockHeight);
-        if (err) refused = JSON.stringify(err);
-      } catch (e) {
-        error = e;
-        // The RPC ran it against the chain first (preflight) and the chain's rules refused it: the same ruling, before any fee.
-        const simulated = e instanceof SendTransactionError ? e.transactionError.message : "";
-        if (/simulation failed/i.test(simulated) && !/blockhash not found/i.test(simulated)) refused = simulated;
-      }
-      if (refused) {
-        const keys = await this.keys();
-        const marked: Signed = { ...s, refused };
-        await this.o.storage.set(this.storeKey, { ...keys, pending: marked, signed: { ...keys.signed, [s.position]: marked } } satisfies Keys);
-        throw new Error(refusedText(marked));
-      }
+    const sent = await sendSigned(this.o.connection, this.o.payer, this.instructions(s), (c) => this.landed(s, c));
+    if ("refused" in sent) {
+      const keys = await this.keys();
+      const marked: Signed = { ...s, refused: sent.refused };
+      await this.o.storage.set(this.storeKey, { ...keys, pending: marked, signed: { ...keys.signed, [s.position]: marked } } satisfies Keys);
+      throw new Error(refusedText(marked));
     }
-    throw new Error(`key ${s.position}: signed spend not landed after ${SEND_TRIES} tries; it is kept and sent again next time, never re-signed`, { cause: error });
+    if ("lost" in sent) {
+      throw new Error(`key ${s.position}: signed spend not landed after ${SEND_TRIES} tries; it is kept and sent again next time, never re-signed`, { cause: sent.lost });
+    }
+    await this.settle(s);
+    return sent.landed;
   }
 
   /** Wait until the landed spend is final, then mark it done (the saved copy stays in `signed`). */
   private async settle(s: Signed): Promise<void> {
-    const until = Date.now() + FINAL_MS;
-    while (!(await this.landed(s, "finalized"))) {
-      if (Date.now() > until) throw new Error(`key ${s.position}: the send landed and is not final yet; it stays waiting and is checked again next time`);
-      await sleep(1000);
-    }
+    await waitFinal((c) => this.landed(s, c), `key ${s.position}: the send landed and is not final yet; it stays waiting and is checked again next time`);
     const keys = await this.keys();
     await this.o.storage.set(this.storeKey, { ...keys, next: Math.max(keys.next, s.position + 1), pending: null } satisfies Keys);
   }
@@ -466,13 +425,90 @@ export class Vault {
   }
 
   private plan(spend: Exclude<Spend, { kind: "create" }>, newRoot: Uint8Array): AdvancePlan {
-    const receiver = new PublicKey(spend.receiver);
-    const programId = this.programId;
-    // The fee payer is part of what is signed: the program checks each account's signer/writable flags (F-05).
-    const feePayer = this.o.payer.publicKey;
-    return spend.kind === "withdraw"
-      ? createWithdrawPlan({ programId, feePayer, walletPda: this.address, receiver, lamports: BigInt(spend.lamports), newRoot })
-      : createClosePlan({ programId, feePayer, walletPda: this.address, receiver, newRoot });
+    return spendPlan(this.programId, this.o.payer.publicKey, this.address, spend, newRoot);
+  }
+}
+
+/** The vault's Advance for `spend` (a Withdraw or a Close inside it), paid by `feePayer`. The fee payer is part of what is signed
+ *  when it is one of the Advance's accounts (a send to the fee payer itself): the program checks each account's signer/writable
+ *  flags as the transaction gives them, and the fee payer is a signer and writable (F-05). */
+export function spendPlan(programId: PublicKey, feePayer: PublicKey, vault: PublicKey, spend: Exclude<Spend, { kind: "create" }>, newRoot: Uint8Array): AdvancePlan {
+  const receiver = new PublicKey(spend.receiver);
+  return spend.kind === "withdraw"
+    ? createWithdrawPlan({ programId, feePayer, walletPda: vault, receiver, lamports: BigInt(spend.lamports), newRoot })
+    : createClosePlan({ programId, feePayer, walletPda: vault, receiver, newRoot });
+}
+
+/** The checks before a key signs `spend` from the vault at `vault` holding `balance` lamports (read at finalized): a key is never
+ *  spent on a payload the program or the runtime would refuse. The receiver is an ordinary account (receiver.ts), the amount is more
+ *  than 0 and at most the balance minus the rent, and an empty receiver gets at least its rent. Throws why not. */
+export async function checkSpend(connection: Connection, programId: PublicKey, vault: PublicKey, balance: number, spend: Exclude<Spend, { kind: "create" }>): Promise<void> {
+  const receiver = new PublicKey(spend.receiver);
+  if (receiver.equals(vault)) throw new Error("the receiver is the vault itself");
+  const { refusal, empty } = await checkReceiver(connection, receiver, programId);
+  if (refusal) throw new Error(refusal);
+  const rent = await connection.getMinimumBalanceForRentExemption(WALLET_ACCOUNT_LEN, "finalized");
+  const most = BigInt(balance - rent);
+  const lamports = spend.kind === "withdraw" ? BigInt(spend.lamports) : most;
+  // Send all (Close) of a vault that holds only its rent sends 0 and closes it: the program accepts that (the core proof's close).
+  if (spend.kind === "withdraw" && lamports <= 0n) throw new Error("the amount must be more than 0");
+  if (lamports > most) throw new Error(`the vault can send at most ${most} lamports (balance minus rent); use close to send all`);
+  const newAccountMin = await connection.getMinimumBalanceForRentExemption(0, "finalized");
+  if (empty && lamports < BigInt(newAccountMin)) throw new Error(`an empty receiver needs at least ${newAccountMin} lamports`);
+}
+
+/** How sending one signed payload ended: it landed (the last try's txid, or "" if it had landed before this call sent it), the chain
+ *  refused it (its error), or it did not land in SEND_TRIES tries (the last error). */
+export type SendOutcome = { landed: string } | { refused: string } | { lost: unknown };
+
+/** Send one signed payload until it lands: a fresh blockhash each try, the same one-time signature always (it does not cover the
+ *  blockhash). `landed` reads the chain. The vault's sends and the cold vault's online side (cold.ts) both go through here. */
+export async function sendSigned(
+  connection: Connection,
+  payer: Keypair,
+  instructions: TransactionInstruction[],
+  landed: (commitment: Commitment) => Promise<boolean>,
+): Promise<SendOutcome> {
+  let txid = "";
+  let error: unknown;
+  for (let attempt = 0; ; attempt++) {
+    if (await landed("confirmed")) return { landed: txid };
+    if (attempt === SEND_TRIES) return { lost: error };
+    try {
+      const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash();
+      const tx = new Transaction({ feePayer: payer.publicKey, blockhash, lastValidBlockHeight }).add(...instructions);
+      tx.sign(payer);
+      txid = await connection.sendRawTransaction(tx.serialize());
+      const err = await waitLanded(connection, txid, lastValidBlockHeight);
+      if (err) return { refused: JSON.stringify(err) };
+    } catch (e) {
+      error = e;
+      // The RPC ran it against the chain first (preflight) and the chain's rules refused it: the same ruling, before any fee.
+      const simulated = e instanceof SendTransactionError ? e.transactionError.message : "";
+      if (/simulation failed/i.test(simulated) && !/blockhash not found/i.test(simulated)) return { refused: simulated };
+    }
+  }
+}
+
+/** Wait until `landed` reads true at finalized, for up to FINAL_MS; then throw `late`. */
+export async function waitFinal(landed: (commitment: Commitment) => Promise<boolean>, late: string): Promise<void> {
+  const until = Date.now() + FINAL_MS;
+  while (!(await landed("finalized"))) {
+    if (Date.now() > until) throw new Error(late);
+    await sleep(1000);
+  }
+}
+
+/** An ordinary SOL transfer from `payer` to `to`; returns once final, so every later check (read at finalized) sees it. */
+export async function payIn(connection: Connection, payer: Keypair, to: PublicKey, lamports: bigint): Promise<string> {
+  const tx = new Transaction().add(SystemProgram.transfer({ fromPubkey: payer.publicKey, toPubkey: to, lamports }));
+  const txid = await sendAndConfirmTransaction(connection, tx, [payer]);
+  const until = Date.now() + FINAL_MS;
+  for (;;) {
+    const [s] = (await connection.getSignatureStatuses([txid])).value;
+    if (s?.confirmationStatus === "finalized") return txid;
+    if (Date.now() > until) throw new Error(`deposit ${txid} landed but is not final yet`);
+    await sleep(1000);
   }
 }
 
@@ -483,7 +519,7 @@ function numberKey(o: Omit<VaultOptions, "vault">): string {
 }
 
 /** The network's program id. There is no default: a missing network or program id, or one that is not a public key, throws. */
-function programIdOf(network: Network | undefined): PublicKey {
+export function programIdOf(network: Network | undefined): PublicKey {
   const id = network?.programId;
   if (typeof id !== "string") throw new Error("a Vault needs its network's program id (clusters.json); there is no default network");
   try {

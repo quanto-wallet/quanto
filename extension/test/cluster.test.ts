@@ -4,7 +4,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import clusters from "../../clusters.json" with { type: "json" };
 import { assertGenesis, csp, pickCluster } from "../lib/cluster";
 import { LIMITS, TRUE_SENTENCE } from "../lib/words";
@@ -53,7 +53,7 @@ describe("cluster selection", () => {
       const text = [c.label, c.banner ?? "", TRUE_SENTENCE, ...LIMITS].join(" ");
       expect(text).not.toMatch(/quantum[- ]proof|quantum-safe|NIST standard/i);
       expect(text).not.toMatch(/audit/i);
-      expect(text).not.toMatch(/independent review/i); // as on the site (main ebdb541): neither a review nor its absence is mentioned
+      expect(text).not.toMatch(/independent review/i); // as on the site: neither a review nor its absence is mentioned
       expect(text).not.toMatch(/\bcap(s|ped)?\b/i);
     }
   });
@@ -105,6 +105,42 @@ describe("clusters.json names only files the public repository has", () => {
     const tracked = new Set(execFileSync("git", ["-C", fileURLToPath(new URL("../..", import.meta.url)), "ls-files"], { encoding: "utf8" }).split("\n"));
     for (const path of paths) expect(tracked.has(path), path).toBe(true);
     expect(clusters.program.source).toMatch(/^WinterWallet 672fc678\b/);
+  });
+});
+
+describe("the extension's bundle holds only the clusters.json fields its code reads (wxt.config.ts, lib/cluster.ts bundledClusters)", () => {
+  it("every import of clusters.json in the build gets each network's facts and the program build, the same values as the file, and not its internal note", async () => {
+    vi.resetModules();
+    const config = (await import("../wxt.config")).default as { vite: () => { plugins?: { load?: (id: string) => string | null }[] } };
+    const path = fileURLToPath(new URL("../../clusters.json", import.meta.url));
+    const loaded = (config.vite().plugins ?? []).map((p) => p.load?.(path)).find((x) => typeof x === "string");
+    expect(loaded, "what the build gives an import of clusters.json").toBeTypeOf("string");
+    const bundled = JSON.parse(loaded!);
+    const facts = ["rpc", "genesisHash", "programId", "explorerCluster", "label", "keyWallet"] as const;
+    for (const network of ["devnet", "mainnet"] as const) {
+      expect(bundled[network], network).toEqual(Object.fromEntries(facts.map((k) => [k, clusters[network][k]])));
+    }
+    expect(bundled.program).toEqual({ soSha256: clusters.program.soSha256, soLen: clusters.program.soLen });
+    expect(Object.keys(bundled).sort()).toEqual(["devnet", "mainnet", "program"]);
+    expect(loaded).not.toContain(clusters.note);
+    expect(loaded).not.toMatch(/audit/i);
+  });
+});
+
+describe("a mainnet build's bundle has no devnet wording", () => {
+  it("in a mainnet build every import of clusters.json gets mainnet's label but not devnet's (its 'Experimental, devnet only' sentence), so no screen of the mainnet extension can show it", async () => {
+    vi.resetModules();
+    vi.stubEnv("WXT_NETWORK", "mainnet");
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    const config = (await import("../wxt.config")).default as { vite: () => { plugins?: { load?: (id: string) => string | null }[] } };
+    const path = fileURLToPath(new URL("../../clusters.json", import.meta.url));
+    const loaded = (config.vite().plugins ?? []).map((p) => p.load?.(path)).find((x) => typeof x === "string");
+    const bundled = JSON.parse(loaded!);
+    expect(bundled.mainnet.label).toBe(clusters.mainnet.label);
+    expect(loaded).not.toContain(clusters.devnet.label);
+    expect(loaded).not.toMatch(/Experimental|devnet only/i);
   });
 });
 

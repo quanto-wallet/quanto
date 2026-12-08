@@ -1,4 +1,4 @@
-// npm run e2e -w extension [-- --label <name>] [-- --devnet | --mainnet-rules]
+// npm run e2e -w extension [-- --label <name>] [-- --devnet | --mainnet-rules] [-- --grep <test title words>]
 // PRACTICE at $0, not devnet: a local solana-test-validator with our program build loaded at the network's own program
 // id from clusters.json (--upgradeable-program, a throwaway upgrade authority: no program key is used; the test itself
 // makes it immutable with --final), the extension built against it (WXT_PRACTICE_RPC), and Playwright driving the real
@@ -8,13 +8,16 @@
 // --devnet: REAL DEVNET, like live. No validator, no deploy: our immutable program already on devnet, the normal
 // devnet build (npm run build -w extension), and the Wallet funded by a transfer from the throwaway devnet fee payer
 // (the faucet is closed), whose key file QW_DEVNET_FEE_PAYER names. Costs about 0.05 devnet SOL a run.
+// Every run also builds Quanto Offline from this commit, exactly as `npm run offline` does (offline/build.mjs), into the run's
+// temp folder (E2E_OFFLINE): the cold vault's joint test opens that real file, offline, next to the extension.
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createWriteStream, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { createWriteStream, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import clusters from "../../clusters.json" with { type: "json" };
+import { FILE as OFFLINE_FILE, buildOffline } from "../../offline/build.mjs";
 
 const EXT = fileURLToPath(new URL("..", import.meta.url));
 const REPO = join(EXT, "..");
@@ -23,6 +26,8 @@ const RPC = `http://127.0.0.1:${PORT}`;
 const SO = join(REPO, "vendor/winterwallet/target/deploy/winterwallet_program.so");
 const SO_SHA256 = clusters.program.soSha256; // the fixed program build both networks run (clusters.json)
 const label = process.argv.includes("--label") ? process.argv[process.argv.indexOf("--label") + 1] : "green";
+/** Only the tests whose title matches (Playwright's --grep); every test when not given. */
+const grep = process.argv.includes("--grep") ? process.argv[process.argv.indexOf("--grep") + 1] : null;
 const devnet = process.argv.includes("--devnet");
 const mainnetRules = process.argv.includes("--mainnet-rules");
 if (devnet && mainnetRules) throw new Error("--mainnet-rules is a practice run; it cannot be combined with --devnet");
@@ -61,14 +66,22 @@ function sh(cmd, args, opts = {}) {
 const tmp = mkdtempSync(join(tmpdir(), "qwallet-e2e-"));
 let validator;
 let code = 1;
-// Uncommitted changes to the extension's code, the core or the signer it bundles, or its e2e (a planted bug): this run's builds are
-// deleted after it.
+// Uncommitted changes to the extension's code, the core or the signer it bundles, Quanto Offline's code, or the e2e (a planted bug):
+// this run's builds are deleted after it.
 let changed = "";
 const uncommitted = () =>
-  sh("git", ["-C", REPO, "diff", "HEAD", "--", "extension/lib", "extension/entrypoints", "extension/e2e", "extension/wxt.config.ts", "clusters.json", "core/src", "signer/src"]);
+  sh("git", ["-C", REPO, "diff", "HEAD", "--", "extension/lib", "extension/entrypoints", "extension/e2e", "extension/wxt.config.ts", "clusters.json", "core/src", "signer/src", "offline/src", "offline/build.mjs"]);
+/** Quanto Offline, built from this commit as `npm run offline` builds it (the same bytes), into this run's temp folder: its path. */
+async function offlineFile() {
+  const { html, sha256 } = await buildOffline();
+  const path = join(tmp, OFFLINE_FILE);
+  writeFileSync(path, html);
+  out(`\n$ node offline/build.mjs   (Quanto Offline -> the run's temp folder)\n${OFFLINE_FILE}: ${Buffer.byteLength(html)} bytes, sha256 ${sha256}\n`);
+  return path;
+}
 /** Playwright on the built extension; its output goes to the log. */
 async function playwright(e2eEnv) {
-  const pw = spawn("npx", ["playwright", "test", "-c", "e2e/playwright.config.ts"], {
+  const pw = spawn("npx", ["playwright", "test", "-c", "e2e/playwright.config.ts", ...(grep ? ["--grep", grep] : [])], {
     cwd: EXT,
     // TMPDIR: the browser profiles land in this run's temp folder, deleted below
     env: { ...env, ...e2eEnv, FORCE_COLOR: "0", TMPDIR: tmp },
@@ -102,9 +115,11 @@ async function devnetRun() {
   }
   out(`build: manifest name "${manifest.name}", the bundle holds ${DEVNET_RPC} and no local validator address\n`);
 
+  const offline = await offlineFile();
+
   out("\n$ playwright test (Chromium, headless, the unpacked devnet extension in a persistent profile; gentle pauses between steps)\n");
   mkdirSync(join(EXT, "screens-devnet"), { recursive: true });
-  code = await playwright({ E2E_DEVNET: "1", E2E_RPC: DEVNET_RPC, E2E_FEE_PAYER: FEE_PAYER, E2E_EXT: built });
+  code = await playwright({ E2E_DEVNET: "1", E2E_RPC: DEVNET_RPC, E2E_FEE_PAYER: FEE_PAYER, E2E_EXT: built, E2E_OFFLINE: offline });
   const payerAfter = sh("solana", [...S, "balance", "--lamports", FEE_PAYER_ADDRESS]);
   const used = Number(payerBefore.split(" ")[0]) - Number(payerAfter.split(" ")[0]);
   out(`\nthrowaway fee payer ${FEE_PAYER_ADDRESS}: ${payerAfter} (devnet SOL used by this run: ${used} lamports = ${used / 1e9} SOL)\n`);
@@ -114,6 +129,7 @@ async function devnetRun() {
 async function practiceRun() {
   out(`PRACTICE on a local solana-test-validator (${RPC}), NOT devnet, NOT mainnet and NOT the proof; ${rules.name} build rules, program id ${rules.programId}. Label: ${label}\n`);
   out(`date: ${new Date().toUTCString()}   commit: ${sh("git", ["-C", REPO, "rev-parse", "--short", "HEAD"])}   node ${process.version}   ${sh("solana-test-validator", ["--version"])}\n`);
+  if (grep) out(`only the tests whose title matches: ${grep}\n`);
   changed = uncommitted();
   out(changed ? `\nuncommitted changes in the extension's code or e2e for this run (a planted bug, if label says so):\n${changed}\n` : "extension code and e2e: as committed\n");
 
@@ -149,8 +165,10 @@ async function practiceRun() {
   const { WXT_MAINNET_RPC: _rpc, ...practiceEnv } = env;
   sh("npx", ["wxt", "build"], { cwd: EXT, env: { ...practiceEnv, WXT_NETWORK: rules.name, WXT_PRACTICE_RPC: RPC } });
 
+  const offline = await offlineFile();
+
   out("\n$ playwright test (Chromium, headless, the unpacked extension in a persistent profile)\n");
-  code = await playwright({ E2E_RPC: RPC, E2E_AUTHORITY: authority, E2E_EXT: join(EXT, outDir, "chrome-mv3"), E2E_NETWORK: rules.name });
+  code = await playwright({ E2E_RPC: RPC, E2E_AUTHORITY: authority, E2E_EXT: join(EXT, outDir, "chrome-mv3"), E2E_NETWORK: rules.name, E2E_OFFLINE: offline });
   out(`\nresult: ${code === 0 ? "GREEN" : "RED"} (playwright exit ${code})\n`);
 }
 

@@ -124,9 +124,11 @@ sha256sum extension/.output-mainnet/qwallet-extension-mainnet-<version>-chrome.z
 ```
 The mainnet build compiles in its RPC URL, the input `WXT_MAINNET_RPC` (the extension talks to that one RPC; its
 manifest allows only that host). So the zip's bytes depend on the URL: the same tree and the same URL give the same zip,
-byte for byte, and a different URL gives a different zip. The published zips were built with the project's own RPC URL,
-which is not in this repository, so their exact hashes rebuild only with that URL. Never print an RPC URL that carries
-an API key, and never commit one.
+byte for byte, and a different URL gives a different zip. The published zips were built with the extension's own RPC URL.
+That URL, with its API key, is inside every published zip: a browser extension that talks to an RPC must carry its
+address, so this key is public by design. It is a separate key from the website's, limited in the RPC provider's
+settings. It is not in this repository, so the published hashes rebuild only with that URL, which can be read from the
+published zip's `background.js`. Your own RPC URL may carry a private API key: keep it out of committed files and logs.
 
 Version 0.1.2 as published (sha256 `8bda7eb3370ac0f2a4f935c326f3d717824200a34bfff4369fb2d03e65d6c5fc`, 228,211 bytes)
 was built from this code with one difference: the `note` in `clusters.json`, which is bundled into the extension, had
@@ -135,9 +137,20 @@ same RPC URL, it builds sha256 `78417b5c3427f7754c90ffe871bd1a6167066f0333112ac4
 
 `npm run build -w extension` makes the devnet build (`extension/.output/`), which has no secret input.
 
+## The offline file (Quanto Offline)
+
+```sh
+npm ci                                                       # Node 24, at the repository root, with the signer above
+npm run offline                                              # prints the sha256 of offline/dist/quanto-offline.html
+```
+The file has no secret input: it never connects to anything, so it holds no RPC URL. The same commit gives the same
+bytes in any folder (`offline/test` builds it twice and compares), so the printed sha256 must equal the published one.
+
 ## The website
 
 `cd site && npm ci && SITE_MAINNET_RPC=https://... npm run build:mainnet` builds `site/dist-mainnet/`: it copies the
-newest mainnet extension zip (served as `/2048bit-extension.zip`), `coin/coin.json` and `coin/2048bit-icon-1024.png`
-(served byte for byte), and four of the extension's screenshots (`extension/screens/`), then builds the page. The page's
+newest mainnet extension zip (served as `/2048bit-extension.zip`), builds the offline file with the offline build's own code
+(served as `/quanto-offline.html`, the same bytes `npm run offline` gives; the page and `/verify.txt` show its sha256), copies
+`coin/coin.json` and `coin/2048bit-icon-1024.png` (served byte for byte), and four of the extension's screenshots
+(`extension/screens/`), then builds the page. The page's
 live check of the program calls `SITE_MAINNET_RPC`, so that script's bytes depend on it too.

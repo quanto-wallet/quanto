@@ -32,16 +32,27 @@
 // From switch, the address field focused (Ctrl+V with no click) and Max (computed by the worker: the chain's balances, Solana's
 // 5,000-lamport fee and rent-exempt minimums say what it must be), Deposit with Max, plain words on the main screens (the technical
 // detail behind Details), three tabs with Lock in the header, and a 429 from the RPC shown as "Network busy, try again in a minute".
+// The cold vault (v0.1.4, its own test): its recovery phrase is only on an offline computer; the extension adds it from the offline
+// side's setup code (the Wallet pays the setup), deposits into it, prepares a spend as a request (Copy, .json, QR), and sends the
+// offline signature it imports (pasted, or from its file) at once. The offline side here is the core's own coldInitialize and
+// coldSign on their own words and storage, run with no connection.
+// The joint cold vault test (v0.1.4, plan E): the REAL Quanto Offline file, built from this commit by run.mjs (E2E_OFFLINE), runs on an
+// offline computer of its own (another browser, over file://, the network off, every request blocked and counted, and every connection
+// its CSP refuses counted: all stay 0). It makes the phrase and the setup code; the extension sets the vault up and deposits; each spend
+// is prepared by the extension, checked in plain words and signed in the offline file, then imported and sent by the extension, and
+// lands; a different spend at a used key is refused by the offline file, and a signature whose receiver was changed by the extension.
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { chromium, expect, test, type BrowserContext, type Locator, type Page } from "@playwright/test";
 import jsQR from "jsqr";
 import { getBase58Encoder } from "@solana/codecs-strings";
 import { Connection, Keypair, LAMPORTS_PER_SOL, PublicKey, SystemProgram, Transaction } from "@solana/web3.js";
-import { waitLanded } from "qwallet-core";
-import { initSync, root, sign } from "qwallet-signer";
+import { coldInitialize, coldSign, coldText, parseColdRequest, parseColdResponse, waitLanded, type ColdKeys, type ColdRequest } from "qwallet-core";
+import { findPosition, generateMnemonic, initSync, root, sign, verify } from "qwallet-signer";
 import { createWithdrawPlan } from "../../vendor/winterwallet/sdk/ts/src/plan.ts";
 import clusters from "../../clusters.json" with { type: "json" };
 import { LIMITS, LIMITS_TITLE, MAINNET_LIMITS, TRUE_SENTENCE } from "../lib/words";
@@ -62,6 +73,10 @@ const KEY_WALLET = clusters[MAINNET ? "mainnet" : "devnet"].keyWallet;
 const BANNER = "Mainnet beta";
 const SCREENS = new URL(DEVNET ? "../screens-devnet/" : "../screens/", import.meta.url).pathname;
 const PASSWORD = "practice-run-only";
+/** Quanto Offline as people download it: run.mjs builds it from this commit, as `npm run offline` does (the same bytes). */
+const OFFLINE = process.env.E2E_OFFLINE;
+/** The joint cold vault test's pictures: only in the private proof folder (QW_PROOF_DIR), never in the repository. */
+const PROOF = process.env.QW_PROOF_DIR ? join(process.env.QW_PROOF_DIR, "v014") : null;
 /** Phantom's create flow as its help centre publishes it (read 7 Dec 2026: help.phantom.com "Create a new Phantom wallet with a recovery
  *  phrase", phantom.com/learn/guides/how-to-create-a-new-wallet): Create a New Wallet, Create a Recovery Phrase Wallet, Continue (password),
  *  "I saved my Recovery Phrase" and confirm, Continue (username), Get Started: 7 clicks, with no copy and no private key. */
@@ -200,12 +215,8 @@ async function expectKey(page: Page, key: number, root?: string) {
   await expect(sheet).toHaveCount(0);
 }
 
-/** Receive: the row's QR code, read by jsQR (a decoder that is not the popup's encoder) from the canvas's own pixels, and the
- *  address printed under it; both must be `want` when given. Returns the address. */
-async function receiveQr(page: Page, which: "wallet" | "vault", want?: string): Promise<string> {
-  const row = page.getByTestId(`receive-${which}`);
-  await row.getByRole("button", { name: "QR" }).click();
-  const canvas = row.getByTestId("qr");
+/** A QR code the popup drew, read by jsQR (a decoder that is not the popup's encoder) from the canvas's own pixels. */
+async function qrText(canvas: Locator): Promise<string | null> {
   await expect(canvas).toBeVisible();
   const { width, height, rgba } = await canvas.evaluate((c: HTMLCanvasElement) => {
     const d = c.getContext("2d")!.getImageData(0, 0, c.width, c.height);
@@ -216,7 +227,14 @@ async function receiveQr(page: Page, which: "wallet" | "vault", want?: string): 
   const big = new Uint8ClampedArray(width * S * height * S * 4);
   for (let y = 0; y < height * S; y++)
     for (let x = 0; x < width * S; x++) for (let k = 0; k < 4; k++) big[(y * width * S + x) * 4 + k] = rgba[(Math.floor(y / S) * width + Math.floor(x / S)) * 4 + k]!;
-  const read = jsQR(big, width * S, height * S)?.data ?? null;
+  return jsQR(big, width * S, height * S)?.data ?? null;
+}
+
+/** Receive: the row's QR code, read by jsQR, and the address printed under it; both must be `want` when given. Returns the address. */
+async function receiveQr(page: Page, which: "wallet" | "vault" | "cold", want?: string): Promise<string> {
+  const row = page.getByTestId(`receive-${which}`);
+  await row.getByRole("button", { name: "QR" }).click();
+  const read = await qrText(row.getByTestId("qr"));
   const shown = (await row.getByTestId("receive-address").textContent())!;
   expect(read, "the QR code reads as the address shown under it").toBe(shown);
   if (want) expect(shown).toBe(want);
@@ -1067,6 +1085,533 @@ test(`2048bit extension: create, fund, send from the Wallet, deposit, send from 
     console.log(`Max: deposit ${max} lamports into vault 1 landed (the Wallet kept ${w1}); vault Max sent ${v0 + max - rent} lamports to ${to.toBase58()}, the vault kept its rent ${rent}; the Wallet kept ${w2} (rent-exempt minimum ${walletRent})`);
   });
   await context.close();
+});
+
+test(`the cold vault: added from the offline side's setup code (the Wallet pays), a deposit, a spend prepared as a request (Copy, .json, QR), the offline signature imported pasted and from its file, each sent at once (${DEVNET ? "REAL DEVNET" : MAINNET ? "PRACTICE, local validator, MAINNET RULES" : "PRACTICE, local validator"})`, async () => {
+  test.setTimeout(DEVNET ? 1_200_000 : 300_000);
+  initSync({ module: readFileSync(new URL("../../signer/pkg/qwallet_signer_bg.wasm", import.meta.url)) });
+  if (!DEVNET) {
+    // Run on its own, the program may still be upgradeable (the first test makes it final): the wallet acts only on a final program.
+    const program = await connection.getAccountInfo(PROGRAM_ID);
+    const data = await connection.getAccountInfo(new PublicKey(program!.data.subarray(4, 36)));
+    if (data!.data[12] !== 0) execFileSync("solana", ["-u", RPC, "-k", AUTHORITY, "program", "set-upgrade-authority", PROGRAM_ID.toBase58(), "--final"]);
+  }
+  const { context, page } = await launch();
+  const problems: string[] = [];
+  page.on("pageerror", (e) => problems.push(`uncaught in the popup: ${e.message}`));
+  page.on("console", (m) => m.type() === "error" && /Content Security Policy|Refused to/i.test(m.text()) && problems.push(`CSP: ${m.text()}`));
+  const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent("serviceworker"));
+  const coldCard = page.getByTestId("cold-card");
+  const rules = clusters[MAINNET ? "mainnet" : "devnet"];
+
+  // The offline side: its own new words and its own storage, never handed to the extension; it is run with no connection at all.
+  const offlineWords = generateMnemonic(crypto.getRandomValues(new Uint8Array(32)));
+  const offlineStore = new Map<string, unknown>();
+  const offline: ColdKeys = {
+    network: rules,
+    signer: { root, sign, findPosition, verify },
+    mnemonic: offlineWords,
+    storage: { get: async (k) => structuredClone(offlineStore.get(k) ?? null), set: async (k, v) => void offlineStore.set(k, structuredClone(v)) },
+  };
+  const coldRoot = (p: number) => hex(root(offlineWords, KEY_WALLET, 0, p));
+  const cold = PublicKey.findProgramAddressSync([Buffer.from("winterwallet"), root(offlineWords, KEY_WALLET, 0, 0)], PROGRAM_ID)[0];
+  const [vaultRent, walletRent] = await Promise.all([connection.getMinimumBalanceForRentExemption(65), connection.getMinimumBalanceForRentExemption(0)]);
+  const receiver = Keypair.generate().publicKey;
+  let wallet = "";
+  const walletLamports = () => connection.getBalance(new PublicKey(wallet));
+
+  await test.step(`a new wallet (create, its phrase saved), ${DEVNET ? "funded by the throwaway fee payer" : "funded by a local airdrop"}; home offers "Add a cold vault"`, async () => {
+    await page.getByRole("button", { name: "Create a new wallet" }).click();
+    await page.getByLabel("Password (at least 12 characters)").fill(PASSWORD);
+    await page.getByLabel("Repeat password").fill(PASSWORD);
+    await page.getByRole("button", { name: "Continue" }).click();
+    await expect(page.getByTestId("seed-words").locator("li")).toHaveCount(24, { timeout: READ });
+    await page.getByLabel("I saved my recovery phrase").click();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByTestId("wallet-card").getByRole("button", { name: "Details" }).click({ timeout: READ });
+    wallet = (await page.getByTestId("wallet-address").getAttribute("data-address"))!;
+    await page.getByTestId("wallet-details").getByRole("button", { name: "Close" }).click();
+    await fund(new PublicKey(wallet), A.fund);
+    await expect(page.getByTestId("wallet-balance")).toHaveAttribute("data-lamports", String(A.fund), { timeout: READ });
+    await expect(coldCard).toHaveCount(0);
+    await expect(page.getByTestId("add-cold")).toBeVisible();
+  });
+
+  let setupTx = "";
+  await test.step("add: the offline side makes the setup code (key 0 signs, no network); pasted, Continue shows the vault's address (the program's for the offline words) and what setting it up locks (the chain's rent-exempt minimum) with the fee, sending nothing; Set up: the Wallet pays and sends it, on chain the vault is at key 1's root holding exactly that minimum, the Wallet paid exactly that and one fee, and home shows the cold vault with its balance, in the total; the extension's storage holds its address and none of the offline words", async () => {
+    await gentle();
+    const setup = coldText(await coldInitialize(offline));
+    await page.getByTestId("add-cold").click();
+    await expect(page.locator(".bar .title")).toHaveText("Add a cold vault");
+    await page.getByLabel("Setup code from Quanto Offline").fill(setup);
+    const before = await walletLamports();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await expect(page.getByTestId("cold-check-address")).toHaveAttribute("data-address", cold.toBase58(), { timeout: READ });
+    await expect(page.getByTestId("cold-setup-cost")).toHaveAttribute("data-lamports", String(vaultRent));
+    await expect(page.getByTestId("cold-setup-cost")).toHaveAttribute("data-fee", String(BASE_FEE));
+    await expect(page.getByTestId("cold-setup-cost")).toContainText(`keeps ${sol(vaultRent)} SOL from your Wallet locked in it for good`);
+    expect(await connection.getAccountInfo(cold)).toBeNull(); // nothing sent yet
+    await banner(page);
+    await plainWords(page);
+    await noAuditNoCap(page);
+    await shot(page, "23-cold-add");
+    await page.getByRole("button", { name: "Set up" }).click();
+    await expect(coldCard).toHaveAttribute("data-state", "open", { timeout: SPEND });
+    const info = await connection.getAccountInfo(cold);
+    expect(info!.owner.equals(PROGRAM_ID)).toBe(true);
+    expect(info!.lamports).toBe(vaultRent);
+    expect(await rootOnChain(cold)).toBe(coldRoot(1));
+    expect(await walletLamports()).toBe(before - vaultRent - BASE_FEE);
+    await expect(page.getByTestId("cold-balance")).toHaveAttribute("data-lamports", String(vaultRent));
+    await expect(page.getByTestId("total-balance")).toHaveAttribute("data-lamports", String(before - BASE_FEE)); // the Wallet's SOL now in the vault counts
+    await expect(page.getByTestId("add-cold")).toHaveCount(0);
+    const stored = JSON.stringify(await worker.evaluate(() => (globalThis as unknown as { chrome: { storage: { local: { get(k: null): Promise<object> } } } }).chrome.storage.local.get(null)));
+    expect(stored).toContain(cold.toBase58());
+    const w = offlineWords.split(" ");
+    expect(w.slice(1).filter((x, i) => stored.includes(`${w[i]} ${x}`)), "two offline words in a row in the extension's storage").toEqual([]);
+    [setupTx] = (await connection.getSignaturesForAddress(cold, { limit: 1 })).map((s) => s.signature);
+    await plainWords(page);
+    expect(problems).toEqual([]);
+    console.log(`cold vault ${cold.toBase58()} set up by the Wallet ${wallet}: ${vaultRent} lamports locked, root on chain = the offline words' key 1; tx ${setupTx}`);
+  });
+
+  await test.step(`Receive shows the cold vault's row with Copy and a QR code that reads (jsQR) as its address; Deposit, To: Cold vault, ${A.depositTyped} SOL: Max keeps the Wallet able to pay the cold vault's sends (at least its rent-exempt minimum after the deposit and one spend); on chain the vault gains exactly ${A.depositTyped} SOL, the Wallet pays exactly that and one fee, and the root stays key 1's`, async () => {
+    await gentle();
+    await action(page, "Receive").click();
+    await expect(page.getByTestId("receive-cold")).toContainText("Goes straight into your cold vault.");
+    await receiveQr(page, "cold", cold.toBase58());
+    await page.getByTestId("receive-cold").getByRole("button", { name: "Copy" }).click();
+    expect(await clipboard(page)).toBe(cold.toBase58());
+    await plainWords(page);
+    await page.getByRole("button", { name: "Back" }).click();
+    await action(page, "Deposit").click();
+    await expect(page.locator(".bar .title")).toHaveText("Deposit to your Vault");
+    await page.getByTestId("deposit-to").getByText("Cold vault", { exact: true }).click();
+    await expect(page.locator(".bar .title")).toHaveText("Deposit to your cold vault");
+    await expect(page.getByTestId("opening-note")).toHaveCount(0);
+    const before = await walletLamports();
+    await expect(page.getByTestId("available")).toHaveAttribute("data-lamports", String(before));
+    const max = Number(await page.getByTestId("max").getAttribute("data-lamports"));
+    const keeps = before - max - 2 * BASE_FEE; // after the deposit and one cold spend, each one fee
+    expect(keeps).toBeGreaterThanOrEqual(walletRent);
+    expect(keeps).toBeLessThanOrEqual(walletRent + 20 * BASE_FEE);
+    await page.getByLabel("Amount (SOL)").fill(A.depositTyped);
+    await plainWords(page);
+    await noAuditNoCap(page);
+    await page.getByRole("button", { name: "Deposit", exact: true }).click();
+    await expect(page.getByTestId("cold-balance")).toHaveAttribute("data-lamports", String(vaultRent + A.deposit), { timeout: SPEND });
+    expect(await connection.getBalance(cold)).toBe(vaultRent + A.deposit);
+    expect(await walletLamports()).toBe(before - A.deposit - BASE_FEE);
+    expect(await rootOnChain(cold)).toBe(coldRoot(1));
+    await expect(page.getByTestId("first-run-hint")).toHaveCount(0); // savings kept in a cold vault: no "Move SOL into your Vault"
+    await coldCard.scrollIntoViewIfNeeded();
+    await shot(page, "24-cold-home");
+    expect(problems).toEqual([]);
+  });
+
+  /** Prepare spend from the cold card: `lamports` to `to`; checks the request card and every form of the request (Copy's text, the
+   *  .json download, the QR code) against each other and against the spend. Returns the .json file's path and the request. */
+  const prepare = async (to: PublicKey, lamports: number, typed: string, picture?: string): Promise<{ file: string; request: ColdRequest }> => {
+    await coldCard.getByRole("button", { name: "Prepare spend" }).click();
+    await expect(page.locator(".bar .title")).toHaveText("Prepare spend");
+    const vaultNow = await connection.getBalance(cold);
+    await expect(page.getByTestId("available")).toHaveAttribute("data-lamports", String(vaultNow - vaultRent));
+    await expect(page.getByLabel("To (Solana address)")).toBeFocused();
+    await page.getByLabel("To (Solana address)").fill(to.toBase58());
+    await page.getByLabel("Amount (SOL)").fill(typed);
+    await plainWords(page);
+    await page.getByRole("button", { name: "Prepare spend" }).click();
+    const card = page.getByTestId("cold-request");
+    await expect(card).toBeVisible({ timeout: READ });
+    await expect(card.getByTestId("cold-request-to")).toHaveAttribute("data-address", to.toBase58());
+    await expect(card.getByTestId("cold-request-amount")).toHaveAttribute("data-lamports", String(lamports));
+    await expect(card.getByTestId("cold-request-fee")).toHaveAttribute("data-lamports", String(BASE_FEE));
+    await expect(card.getByTestId("cold-request-fee")).toContainText(`paid by the Wallet ${wallet.slice(0, 4)}…${wallet.slice(-4)}`);
+    await card.getByRole("button", { name: "Copy" }).click();
+    const text = await clipboard(page);
+    const request = parseColdRequest(text);
+    expect(request).toMatchObject({ network: rules.name, programId: PROGRAM_ID.toBase58(), vault: cold.toBase58(), feePayer: wallet, currentRoot: await rootOnChain(cold) });
+    expect(request.spend).toEqual({ kind: "withdraw", receiver: to.toBase58(), lamports: String(lamports) });
+    const [download] = await Promise.all([page.waitForEvent("download"), card.getByRole("link", { name: "Download .json" }).click()]);
+    expect(download.suggestedFilename()).toBe("quanto-spend-request.json");
+    const file = await download.path();
+    expect(parseColdRequest(readFileSync(file, "utf8"))).toEqual(request);
+    await card.getByRole("button", { name: "QR" }).click();
+    expect(await qrText(card.getByTestId("qr")), "the QR code reads as the request").toBe(text);
+    if (picture) await shot(page, picture);
+    return { file, request };
+  };
+
+  await test.step(`prepare a spend of ${A.sendTyped} SOL to a fresh receiver: the request card shows it (to, amount, the fee paid by the Wallet); Copy's text, the .json download and the QR code (jsQR) are the same request, for this vault at its root on chain, paid by the Wallet; nothing is signed or sent; home shows it waiting for its signature, also after the popup closed`, async () => {
+    await gentle();
+    const sends = (await connection.getSignaturesForAddress(cold)).length;
+    await prepare(receiver, A.send, A.sendTyped, "25-cold-request");
+    expect(await connection.getBalance(receiver)).toBe(0);
+    expect((await connection.getSignaturesForAddress(cold)).length).toBe(sends);
+    await page.goto("about:blank"); // the popup closes: the person goes to the offline computer
+    await page.goto(`chrome-extension://${new URL(worker.url()).host}/popup.html`);
+    await expect(page.getByTestId("cold-waiting")).toContainText(`A spend of ${A.sendTyped} SOL to ${receiver.toBase58().slice(0, 4)}…`, { timeout: READ });
+    await expect(coldCard.getByRole("button", { name: "Show request" })).toBeVisible();
+    expect(problems).toEqual([]);
+  });
+
+  await test.step(`import the offline signature, pasted: the offline side signs the .json request (key 1, no network); a copy with one changed byte is refused and nothing is sent; the real one is sent at once: the result shows it, the receiver gets exactly ${A.sendTyped} SOL, the vault moves to key 2's root, and the Wallet pays one fee`, async () => {
+    await gentle();
+    await coldCard.getByRole("button", { name: "Show request" }).click();
+    const [download] = await Promise.all([page.waitForEvent("download"), page.getByTestId("cold-request").getByRole("link", { name: "Download .json" }).click()]);
+    const response = await coldSign(offline, readFileSync(await download.path(), "utf8"));
+    expect(response.position).toBe(1);
+    await page.getByTestId("cold-request").getByRole("button", { name: "Import signature" }).click();
+    await expect(page.locator(".bar .title")).toHaveText("Import signature");
+    const box = page.getByLabel("Signature from Quanto Offline");
+    const flipped = { ...response, signature: `${(parseInt(response.signature.slice(0, 2), 16) ^ 1).toString(16).padStart(2, "0")}${response.signature.slice(2)}` };
+    await box.fill(coldText(flipped));
+    await page.getByRole("button", { name: "Import and send" }).click();
+    await expect(page.getByRole("alert")).toContainText("does not verify", { timeout: READ });
+    expect(await rootOnChain(cold)).toBe(coldRoot(1));
+    const before = await walletLamports();
+    await box.fill(coldText(response));
+    await page.getByRole("button", { name: "Import and send" }).click();
+    const sent = page.getByTestId("cold-sent");
+    await expect(sent).toBeVisible({ timeout: SPEND });
+    await expect(sent.getByRole("heading")).toHaveText("Sent");
+    await expect(sent.getByTestId("cold-sent-line")).toHaveAttribute("data-lamports", String(A.send));
+    await expect(sent.getByTestId("cold-sent-line")).toHaveAttribute("data-address", receiver.toBase58());
+    const txid = (await sent.getAttribute("data-txid"))!;
+    await shot(page, "26-cold-sent");
+    expect(await connection.getBalance(receiver)).toBe(A.send);
+    expect(await rootOnChain(cold)).toBe(coldRoot(2));
+    expect(await connection.getBalance(cold)).toBe(vaultRent + A.deposit - A.send);
+    expect(await walletLamports()).toBe(before - BASE_FEE);
+    await sent.getByRole("button", { name: "Done" }).click();
+    await expect(page.getByTestId("cold-balance")).toHaveAttribute("data-lamports", String(vaultRent + A.deposit - A.send), { timeout: READ });
+    await expect(page.getByTestId("cold-waiting")).toHaveCount(0);
+    expect(problems).toEqual([]);
+    console.log(`cold spend 1 (key 1, pasted): ${receiver.toBase58()} got ${A.send} lamports, the Wallet paid ${BASE_FEE}; tx ${txid}`);
+  });
+
+  await test.step(`import the offline signature from its file: a second spend of ${A.sendTyped} SOL prepared at key 2's root, signed offline with key 2 and saved as a .json file, chosen with "Choose the .json file", is sent at once; the receiver then holds exactly twice ${A.sendTyped} SOL and the vault is at key 3's root; Activity lists the setup and both sends`, async () => {
+    await gentle();
+    const { file } = await prepare(receiver, A.send, A.sendTyped);
+    const response = await coldSign(offline, readFileSync(file, "utf8"));
+    expect(response.position).toBe(2);
+    const signed = join(mkdtempSync(join(tmpdir(), "qwallet-cold-")), "quanto-signature.json");
+    writeFileSync(signed, `${JSON.stringify(response, null, 2)}\n`);
+    await page.getByTestId("cold-request").getByRole("button", { name: "Import signature" }).click();
+    const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.getByRole("button", { name: "Choose the .json file" }).click()]);
+    await chooser.setFiles(signed);
+    await expect(page.getByTestId("cold-sent").getByRole("heading")).toHaveText("Sent", { timeout: SPEND });
+    expect(await connection.getBalance(receiver)).toBe(2 * A.send);
+    expect(await rootOnChain(cold)).toBe(coldRoot(3));
+    // Done reads the chain again before Home; a slow RPC (seen on public devnet: 429 retries) must not pull a tab the person opened
+    // meanwhile back to Home. Every RPC answer is held 3 s here, Activity is opened at once, and it must still be open after.
+    const slowOrigin = new URL(RPC).origin;
+    const slow = (url: URL) => url.origin === slowOrigin;
+    await context.route(slow, async (route) => {
+      await new Promise((r) => setTimeout(r, 3000));
+      await route.continue().catch(() => {});
+    });
+    await page.getByTestId("cold-sent").getByRole("button", { name: "Done" }).click();
+    await page.locator("nav.tabs").getByRole("button", { name: "Activity" }).click();
+    await page.waitForTimeout(8000);
+    await expect(page.locator("nav.tabs").getByRole("button", { name: "Activity" }), "Activity is still the open tab after Done's slow refresh").toHaveAttribute("aria-current", "page");
+    await context.unroute(slow);
+    const list = page.locator("ul.activity");
+    await expect(list).toContainText(`Sent ${A.sendTyped} SOL from the cold vault · key 2`, { timeout: READ });
+    await expect(list).toContainText(`Sent ${A.sendTyped} SOL from the cold vault · key 1`);
+    await expect(list).toContainText(`Deposit ${A.depositTyped} SOL to the cold vault`);
+    await expect(list).toContainText("Cold vault set up");
+    expect(problems).toEqual([]);
+    console.log(`cold spend 2 (key 2, from its file): ${receiver.toBase58()} holds ${2 * A.send} lamports; the vault is at key 3`);
+  });
+  await context.close();
+});
+
+test(`the cold vault with the real Quanto Offline file: the offline file, on an offline computer of its own (another browser over file://, the network off, every request blocked and counted: none), makes the phrase and the setup code; the extension sets the vault up and deposits; two spends, each prepared by the extension, checked in plain words and signed in the offline file, imported and sent by the extension, land; a different spend at a used key is refused by the offline file, a changed signature by the extension (${DEVNET ? "REAL DEVNET" : MAINNET ? "PRACTICE, local validator, MAINNET RULES" : "PRACTICE, local validator"})`, async () => {
+  test.setTimeout(DEVNET ? 1_200_000 : 300_000);
+  expect(OFFLINE, "E2E_OFFLINE, the Quanto Offline file run.mjs builds for this test").toBeTruthy();
+  initSync({ module: readFileSync(new URL("../../signer/pkg/qwallet_signer_bg.wasm", import.meta.url)) });
+  if (!DEVNET) {
+    // Run on its own, the program may still be upgradeable (the first test makes it final): the wallet acts only on a final program.
+    const program = await connection.getAccountInfo(PROGRAM_ID);
+    const data = await connection.getAccountInfo(new PublicKey(program!.data.subarray(4, 36)));
+    if (data!.data[12] !== 0) execFileSync("solana", ["-u", RPC, "-k", AUTHORITY, "program", "set-upgrade-authority", PROGRAM_ID.toBase58(), "--final"]);
+  }
+  const rules = clusters[MAINNET ? "mainnet" : "devnet"];
+  /** The network as the offline file names it (its Mainnet beta / Devnet switch). */
+  const title = MAINNET ? "Mainnet beta" : "Devnet";
+  if (PROOF) mkdirSync(PROOF, { recursive: true });
+  let shots = 0;
+  /** A picture for the proof folder once the screen has settled; the offline file's recovery phrase screen is never pictured. */
+  const proofShot = async (p: Page, name: string) => {
+    await p.waitForTimeout(500);
+    const run = DEVNET ? "devnet" : MAINNET ? "practice-mainnet-rules" : "practice";
+    if (PROOF) await p.screenshot({ path: join(PROOF, `joint-${run}-${String(++shots).padStart(2, "0")}-${name}.png`), fullPage: true });
+  };
+  /** A file the page saves (a download), as the path where it landed. */
+  const saved = async (p: Page, link: Locator) => {
+    const [download] = await Promise.all([p.waitForEvent("download"), link.click()]);
+    return (await download.path())!;
+  };
+
+  // The offline computer: a browser of its own (it shares nothing with the extension's), the network off, every request but the
+  // file's own load aborted and counted, and every connection its CSP refuses counted too (a refused one never reaches the network).
+  const fileUrl = pathToFileURL(OFFLINE!).href;
+  const fileBytes = readFileSync(OFFLINE!);
+  const offlineBrowser = await chromium.launch({ channel: "chromium", headless: true });
+  const offlineContext = await offlineBrowser.newContext({ offline: true, acceptDownloads: true, viewport: { width: 520, height: 900 } });
+  const requests: string[] = [];
+  const offlineErrors: string[] = [];
+  offlineContext.on("request", (r) => void (r.url() !== fileUrl && requests.push(`${r.method()} ${r.url()}`)));
+  await offlineContext.route("**/*", (route) => (route.request().url() === fileUrl ? route.continue() : route.abort()));
+  await offlineContext.addInitScript(() => {
+    const w = window as unknown as { refused: string[] };
+    w.refused = [];
+    document.addEventListener("securitypolicyviolation", (e) => w.refused.push(`${e.violatedDirective} ${e.blockedURI}`));
+  });
+  const off = await offlineContext.newPage();
+  off.on("pageerror", (e) => offlineErrors.push(e.message));
+  off.on("console", (m) => void (m.type() === "error" && offlineErrors.push(m.text())));
+  off.on("websocket", (w) => requests.push(`websocket ${w.url()}`));
+  /** Nothing left the offline computer and nothing tried to: no request, no websocket, no connection its CSP refused, no error. */
+  const nothingOut = async () => {
+    expect(requests, "requests the offline file made").toEqual([]);
+    expect(await off.evaluate(() => (window as unknown as { refused: string[] }).refused), "connections the offline file's CSP refused").toEqual([]);
+    expect(offlineErrors, "errors in the offline file").toEqual([]);
+  };
+  /** The keys the offline file has signed with: its own record in its storage (the one-time rule's, kept by core/src/cold.ts). */
+  const signedKeys = () =>
+    off.evaluate(() => Object.keys(localStorage).filter((k) => k.includes(":vault:")).flatMap((k) => Object.keys(JSON.parse(localStorage.getItem(k)!).signed ?? {})));
+
+  let words = "";
+  let cold = PublicKey.default;
+  let setupCode = "";
+  const coldRoot = (p: number) => hex(root(words, KEY_WALLET, 0, p));
+
+  await test.step(`Quanto Offline, the real file built from this commit, opened over file:// on the offline computer: its CSP is exactly the agreed one; it makes a new recovery phrase under a password, shows the vault's address on ${title} (the program's address for the new words) and gives the setup code (key 0's signature for that vault)`, async () => {
+    console.log(`Quanto Offline: ${fileBytes.length} bytes, sha256 ${createHash("sha256").update(fileBytes).digest("hex")}, opened over file://`);
+    await off.goto(fileUrl);
+    await expect(off.locator('meta[http-equiv="Content-Security-Policy"]')).toHaveAttribute(
+      "content",
+      "default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data:",
+    );
+    await off.getByRole("button", { name: "Create a new recovery phrase" }).click();
+    await off.getByLabel("Password (at least 12 characters)").fill(PASSWORD);
+    await off.getByLabel("Repeat password").fill(PASSWORD);
+    await off.getByRole("button", { name: "Continue" }).click();
+    const grid = off.getByTestId("seed-words");
+    await expect(grid.locator("li")).toHaveCount(24, { timeout: READ });
+    words = (await grid.locator(".w").allTextContents()).join(" ");
+    await off.getByLabel("I wrote down my recovery phrase").check();
+    await off.getByRole("button", { name: "Continue" }).click();
+    await off.getByTestId("network").getByText(title, { exact: true }).click();
+    cold = PublicKey.findProgramAddressSync([Buffer.from("winterwallet"), root(words, KEY_WALLET, 0, 0)], PROGRAM_ID)[0];
+    await expect(off.getByTestId("vault-address")).toHaveAttribute("data-address", cold.toBase58());
+    await off.getByTestId("setup").getByRole("button", { name: "Show setup code" }).click();
+    setupCode = await off.getByTestId("setup-code-text").inputValue();
+    expect(parseColdResponse(setupCode)).toMatchObject({ network: rules.name, programId: PROGRAM_ID.toBase58(), vault: cold.toBase58(), position: 0, spend: { kind: "create" }, newRoot: coldRoot(1) });
+    await proofShot(off, "offline-setup-code");
+    await nothingOut();
+  });
+
+  const { context, page } = await launch();
+  const problems: string[] = [];
+  page.on("pageerror", (e) => problems.push(`uncaught in the popup: ${e.message}`));
+  page.on("console", (m) => m.type() === "error" && /Content Security Policy|Refused to/i.test(m.text()) && problems.push(`CSP: ${m.text()}`));
+  const coldCard = page.getByTestId("cold-card");
+  const vaultRent = await connection.getMinimumBalanceForRentExemption(65);
+  let wallet = "";
+  const walletLamports = () => connection.getBalance(new PublicKey(wallet));
+
+  await test.step(`the extension, on the online device: a new wallet, ${DEVNET ? "funded by the throwaway fee payer" : "funded by a local airdrop"}; Add a cold vault with the offline file's setup code pasted: Continue shows the address the offline file shows, and Set up has the Wallet pay and send it; on chain the vault is at key 1's root of the offline words with exactly its rent-exempt minimum, and the Wallet paid exactly that and one fee`, async () => {
+    await page.getByRole("button", { name: "Create a new wallet" }).click();
+    await page.getByLabel("Password (at least 12 characters)").fill(PASSWORD);
+    await page.getByLabel("Repeat password").fill(PASSWORD);
+    await page.getByRole("button", { name: "Continue" }).click();
+    await expect(page.getByTestId("seed-words").locator("li")).toHaveCount(24, { timeout: READ });
+    await page.getByLabel("I saved my recovery phrase").click();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByTestId("wallet-card").getByRole("button", { name: "Details" }).click({ timeout: READ });
+    wallet = (await page.getByTestId("wallet-address").getAttribute("data-address"))!;
+    await page.getByTestId("wallet-details").getByRole("button", { name: "Close" }).click();
+    await fund(new PublicKey(wallet), A.fund);
+    await expect(page.getByTestId("wallet-balance")).toHaveAttribute("data-lamports", String(A.fund), { timeout: READ });
+    await gentle();
+    await page.getByTestId("add-cold").click();
+    await page.getByLabel("Setup code from Quanto Offline").fill(setupCode);
+    const before = await walletLamports();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await expect(page.getByTestId("cold-check-address")).toHaveAttribute("data-address", (await off.getByTestId("vault-address").getAttribute("data-address"))!, { timeout: READ });
+    expect(await connection.getAccountInfo(cold)).toBeNull(); // nothing sent yet
+    await proofShot(page, "extension-add-cold");
+    await page.getByRole("button", { name: "Set up" }).click();
+    await expect(coldCard).toHaveAttribute("data-state", "open", { timeout: SPEND });
+    const info = await connection.getAccountInfo(cold);
+    expect(info!.owner.equals(PROGRAM_ID)).toBe(true);
+    expect(info!.lamports).toBe(vaultRent);
+    expect(await rootOnChain(cold)).toBe(coldRoot(1));
+    expect(await walletLamports()).toBe(before - vaultRent - BASE_FEE);
+    await expect(page.getByTestId("cold-balance")).toHaveAttribute("data-lamports", String(vaultRent), { timeout: READ });
+    const [setupTx] = await connection.getSignaturesForAddress(cold, { limit: 1 });
+    console.log(`cold vault ${cold.toBase58()} (the offline file's) set up by the Wallet ${wallet}: ${vaultRent} lamports locked, root on chain = the offline words' key 1; tx ${setupTx?.signature}`);
+    expect(problems).toEqual([]);
+  });
+
+  await test.step(`Deposit, To: Cold vault, ${A.depositTyped} SOL: on chain the vault gains exactly that, the Wallet pays exactly that and one fee, and the root stays key 1's`, async () => {
+    await gentle();
+    await action(page, "Deposit").click();
+    await page.getByTestId("deposit-to").getByText("Cold vault", { exact: true }).click();
+    await expect(page.locator(".bar .title")).toHaveText("Deposit to your cold vault");
+    const before = await walletLamports();
+    await page.getByLabel("Amount (SOL)").fill(A.depositTyped);
+    await page.getByRole("button", { name: "Deposit", exact: true }).click();
+    await expect(page.getByTestId("cold-balance")).toHaveAttribute("data-lamports", String(vaultRent + A.deposit), { timeout: SPEND });
+    expect(await connection.getBalance(cold)).toBe(vaultRent + A.deposit);
+    expect(await walletLamports()).toBe(before - A.deposit - BASE_FEE);
+    expect(await rootOnChain(cold)).toBe(coldRoot(1));
+  });
+
+  /** The extension's Prepare spend, its form open: `typed` SOL to `to`. The request card shows it, the fee paid by the Wallet. */
+  const prepare = async (to: PublicKey, lamports: number, typed: string) => {
+    await expect(page.locator(".bar .title")).toHaveText("Prepare spend");
+    await page.getByLabel("To (Solana address)").fill(to.toBase58());
+    await page.getByLabel("Amount (SOL)").fill(typed);
+    await page.getByRole("button", { name: "Prepare spend" }).click();
+    const card = page.getByTestId("cold-request");
+    await expect(card).toBeVisible({ timeout: READ });
+    await expect(card.getByTestId("cold-request-to")).toHaveAttribute("data-address", to.toBase58());
+    await expect(card.getByTestId("cold-request-amount")).toHaveAttribute("data-lamports", String(lamports));
+    await expect(card.getByTestId("cold-request-fee")).toContainText(`paid by the Wallet ${wallet.slice(0, 4)}…${wallet.slice(-4)}`);
+    return card;
+  };
+  /** The offline file's Sign a spend, the request pasted or opened from its file. Before anything is signed, its review must say in
+   *  plain words what the signature lets the online side do and who pays the fee, on which network, from which vault; and until Sign
+   *  its record holds only the keys that signed before (`before`), with no signature on screen. Returns the review card. */
+  const offlineReview = async (request: { text: string } | { file: string }, to: PublicKey, typed: string, before: string[], picture: string) => {
+    await off.getByRole("button", { name: "Sign a spend" }).click();
+    if ("text" in request) {
+      await off.getByLabel("Paste the request").fill(request.text);
+      await off.getByRole("button", { name: "Check the request" }).click();
+    } else await off.getByTestId("request-file").setInputFiles(request.file);
+    const card = off.getByTestId("review");
+    await expect(card).toBeVisible({ timeout: READ });
+    await expect(card.getByTestId("spend-words")).toHaveText(`Send ${typed} SOL to ${to.toBase58()} (fee paid by ${wallet})`);
+    await expect(card.getByTestId("review-network")).toHaveText(title);
+    await expect(card.getByTestId("review-vault")).toHaveText(cold.toBase58());
+    await proofShot(off, picture);
+    expect(await signedKeys(), "the keys the offline file signed with, before Sign").toEqual(before);
+    await expect(off.getByTestId("signed")).toHaveCount(0);
+    return card;
+  };
+
+  const receiver1 = Keypair.generate().publicKey;
+  const changedTo = Keypair.generate().publicKey; // the receiver a changed signature claims (as something on the USB stick might write)
+  await test.step(`spend 1, pasted both ways: the extension prepares ${A.sendTyped} SOL to a fresh receiver and Copy gives the request; pasted into the offline file, its review says "Send ${A.sendTyped} SOL to <the receiver> (fee paid by <the Wallet>)" on ${title} from the cold vault, and nothing is signed before Sign; Sign gives key 1's signature; pasted into the extension, a copy with its receiver changed is refused and nothing is sent, and the real one is sent at once and lands: the receiver gets exactly ${A.sendTyped} SOL, the vault holds that much less at key 2's root, and the Wallet paid one fee`, async () => {
+    await gentle();
+    await coldCard.getByRole("button", { name: "Prepare spend" }).click();
+    const card = await prepare(receiver1, A.send, A.sendTyped);
+    await card.getByRole("button", { name: "Copy" }).click();
+    const request = await clipboard(page);
+    await proofShot(page, "extension-request-1");
+    const review = await offlineReview({ text: request }, receiver1, A.sendTyped, ["0"], "offline-review-1");
+    await review.getByTestId("sign").click();
+    const signed = off.getByTestId("signed");
+    await expect(signed).toBeVisible({ timeout: READ });
+    const text = await signed.getByTestId("response-text").inputValue();
+    const response = parseColdResponse(text);
+    expect([response.position, response.currentRoot, response.newRoot, response.feePayer]).toEqual([1, coldRoot(1), coldRoot(2), wallet]);
+    expect(await signedKeys()).toEqual(["0", "1"]);
+    await proofShot(off, "offline-signed-1");
+    await off.getByRole("button", { name: "Done" }).click();
+
+    await card.getByRole("button", { name: "Import signature" }).click();
+    const box = page.getByLabel("Signature from Quanto Offline");
+    const sends = (await connection.getSignaturesForAddress(cold)).length;
+    await box.fill(coldText({ ...response, spend: { kind: "withdraw", receiver: changedTo.toBase58(), lamports: String(A.send) } }));
+    await page.getByRole("button", { name: "Import and send" }).click();
+    await expect(page.getByRole("alert")).toContainText("this signature is for another request", { timeout: READ });
+    await proofShot(page, "extension-changed-refused");
+    expect(await rootOnChain(cold)).toBe(coldRoot(1));
+    expect(await connection.getBalance(changedTo)).toBe(0);
+    expect(await connection.getBalance(receiver1)).toBe(0);
+    expect((await connection.getSignaturesForAddress(cold)).length).toBe(sends);
+
+    const [walletBefore, vaultBefore] = await Promise.all([walletLamports(), connection.getBalance(cold)]);
+    await box.fill(text);
+    await page.getByRole("button", { name: "Import and send" }).click();
+    const sent = page.getByTestId("cold-sent");
+    await expect(sent.getByRole("heading")).toHaveText("Sent", { timeout: SPEND });
+    await expect(sent.getByTestId("cold-sent-line")).toHaveAttribute("data-address", receiver1.toBase58());
+    await expect(sent.getByTestId("cold-sent-line")).toHaveAttribute("data-lamports", String(A.send));
+    await proofShot(page, "extension-sent-1");
+    expect(await connection.getBalance(receiver1)).toBe(A.send);
+    expect(await connection.getBalance(cold)).toBe(vaultBefore - A.send);
+    expect(await rootOnChain(cold)).toBe(coldRoot(2));
+    expect(await walletLamports()).toBe(walletBefore - BASE_FEE);
+    console.log(`cold spend 1 (key 1, signed in the offline file, pasted both ways): ${receiver1.toBase58()} got ${A.send} lamports, the Wallet paid ${BASE_FEE}; tx ${await sent.getAttribute("data-txid")}`);
+    await sent.getByRole("button", { name: "Done" }).click();
+    await expect(page.getByTestId("cold-balance")).toHaveAttribute("data-lamports", String(vaultBefore - A.send), { timeout: READ });
+    expect(problems).toEqual([]);
+  });
+
+  const receiver2 = Keypair.generate().publicKey;
+  const receiver3 = Keypair.generate().publicKey; // the different spend's, never paid
+  await test.step(`spend 2, by file both ways: the extension's .json request opened in the offline file, checked and signed with key 2, its signature saved as a file; then a different spend prepared at the same key (${A.walletSendTyped} SOL to another receiver) is refused by the offline file, which gives nothing; the signature's file chosen in the extension's Import signature is sent at once and lands: the receiver gets exactly ${A.sendTyped} SOL, the other one nothing, the vault is at key 3's root, and the Wallet paid one fee`, async () => {
+    await gentle();
+    await coldCard.getByRole("button", { name: "Prepare spend" }).click();
+    let card = await prepare(receiver2, A.send, A.sendTyped);
+    const requestFile = await saved(page, card.getByRole("link", { name: "Download .json" }));
+    let review = await offlineReview({ file: requestFile }, receiver2, A.sendTyped, ["0", "1"], "offline-review-2");
+    await review.getByTestId("sign").click();
+    const signed = off.getByTestId("signed");
+    await expect(signed).toBeVisible({ timeout: READ });
+    const responseFile = await saved(off, signed.getByTestId("response-download"));
+    expect(parseColdResponse(readFileSync(responseFile, "utf8"))).toMatchObject({ position: 2, currentRoot: coldRoot(2), newRoot: coldRoot(3), feePayer: wallet });
+    await off.getByRole("button", { name: "Done" }).click();
+
+    // The person prepares a different spend before sending the signed one: key 2 has signed already, so the offline file refuses it.
+    await card.getByRole("button", { name: "Prepare a different spend" }).click();
+    card = await prepare(receiver3, A.walletSend, A.walletSendTyped);
+    const otherFile = await saved(page, card.getByRole("link", { name: "Download .json" }));
+    review = await offlineReview({ file: otherFile }, receiver3, A.walletSendTyped, ["0", "1", "2"], "offline-review-different");
+    await review.getByTestId("sign").click();
+    await expect(review.getByRole("alert")).toContainText("key 2 of this vault already signed a different spend", { timeout: READ });
+    await expect(off.getByTestId("signed")).toHaveCount(0);
+    await expect(off.getByTestId("response-text")).toHaveCount(0);
+    expect(await signedKeys()).toEqual(["0", "1", "2"]);
+    await proofShot(off, "offline-different-refused");
+    await review.getByRole("button", { name: "Cancel" }).click();
+    await off.getByRole("button", { name: "Back" }).click();
+
+    const [walletBefore, vaultBefore] = await Promise.all([walletLamports(), connection.getBalance(cold)]);
+    await card.getByRole("button", { name: "Import signature" }).click();
+    const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.getByRole("button", { name: "Choose the .json file" }).click()]);
+    await chooser.setFiles(responseFile);
+    const sent = page.getByTestId("cold-sent");
+    await expect(sent.getByRole("heading")).toHaveText("Sent", { timeout: SPEND });
+    await expect(sent.getByTestId("cold-sent-line")).toHaveAttribute("data-address", receiver2.toBase58());
+    await proofShot(page, "extension-sent-2");
+    expect(await connection.getBalance(receiver2)).toBe(A.send);
+    expect(await connection.getBalance(receiver3)).toBe(0);
+    expect(await connection.getBalance(cold)).toBe(vaultBefore - A.send);
+    expect(await rootOnChain(cold)).toBe(coldRoot(3));
+    expect(await walletLamports()).toBe(walletBefore - BASE_FEE);
+    console.log(`cold spend 2 (key 2, signed in the offline file, by file both ways): ${receiver2.toBase58()} got ${A.send} lamports; the different spend at key 2 was refused offline; the vault is at key 3; tx ${await sent.getAttribute("data-txid")}`);
+    await sent.getByRole("button", { name: "Done" }).click();
+    expect(problems).toEqual([]);
+  });
+
+  await test.step("the offline file's signing log holds key 0's setup and the two spends that went out, and nothing else; from its first load to here nothing left the offline computer: no request, no websocket, no connection its CSP refused, no error", async () => {
+    const log = JSON.parse(readFileSync(await saved(off, off.getByRole("button", { name: "Export signing log" })), "utf8"));
+    expect(log.vaults.map((v: { network: string; address: string }) => [v.network, v.address])).toEqual([[rules.name, cold.toBase58()]]);
+    const record = log.vaults[0].record.signed;
+    expect(Object.keys(record)).toEqual(["0", "1", "2"]);
+    expect([record[1].spend.receiver, record[2].spend.receiver]).toEqual([receiver1.toBase58(), receiver2.toBase58()]);
+    await nothingOut();
+    console.log(`the offline computer: ${requests.length} requests, 0 connections refused by its CSP, 0 errors, from the first load to the end`);
+  });
+  await context.close();
+  await offlineBrowser.close();
 });
 
 test(`a new wallet's recovery phrase: not lost to a popup closed before "I saved my recovery phrase", and never left on screen after the wallet locks (${DEVNET ? "REAL DEVNET" : MAINNET ? "PRACTICE, local validator, MAINNET RULES" : "PRACTICE, local validator"})`, async () => {
