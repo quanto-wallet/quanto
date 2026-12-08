@@ -47,7 +47,15 @@ export interface Status {
 export interface Home {
   /** A new wallet whose recovery phrase is not backed up yet: from create until "I saved my recovery phrase" is ticked (home's line). */
   backupDue: boolean;
-  wallet: { address: string; lamports: number };
+  wallet: {
+    address: string;
+    lamports: number;
+    /** Send's Max from the Wallet: the balance less the network fee and, while a vault is open, less the fee reserve the vault's sends
+     *  need (lib/wallet.ts feeReserve); with no vault open it may empty the Wallet. */
+    maxSend: number;
+    /** Deposit's Max: the balance less the fee reserve, and less the vault account's rent when this deposit opens a vault. */
+    maxDeposit: number;
+  };
   vault: {
     /** none: never opened; open: on chain at this device's key; closed: sent all (its address and keys are never used again; the next
      *  deposit opens the next vault); elsewhere: on chain at another key */
@@ -57,7 +65,7 @@ export interface Home {
     /** Only while the vault is open at our key; never after close. */
     address: string | null;
     lamports: number;
-    /** Most the vault can send and stay open: balance minus the rent-exempt minimum. */
+    /** Most the vault can send and stay open: balance minus the rent-exempt minimum, minus a waiting withdraw that goes out first. */
     sendable: number;
     rent: number;
     /** The live one-time key: the root on chain is this key's. */

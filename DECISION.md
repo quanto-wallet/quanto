@@ -37,15 +37,16 @@ vault holds.
 The extension, the site and the "done" proof test use only OUR OWN immutable devnet copy of the program (step 6). The "True"
 sentence is shown only after step 6 is green. The authors' program is used only for the first signer check.
 
-**Not protected - shown in a limits box in the UI and on the site:**
-1. The fee-paying account is an ordinary Solana account. Only the small fee balance is at risk, not the vault.
-2. Money sent out of the vault to a normal address is under ordinary keys again the moment it lands.
-3. The live program can be changed by one ordinary key held by its authors. Whoever holds or breaks that key can take every vault.
+**Good to know - shown under this heading in a limits box in the UI and on the site, written as tips (mainnet shows 1, 2, 4 and 5: limit 3 is about the authors' program, which the mainnet build does not use):**
+1. Keep only a small fee balance in the Wallet account; the vault's protection does not depend on it. The Wallet is an
+   ordinary Solana account that pays the fees, so only that balance is at risk, not the vault.
+2. Keep your savings in the vault. Money sent out of it to a normal address is under ordinary keys again the moment it lands.
+3. Check which program holds your vault. The live program can be changed by one ordinary key held by its authors, and
+   whoever holds or breaks that key can take every vault on it.
 4. Strength is about 88 bits against a quantum attacker (176-bit digest, chosen to fit a transaction). Not a NIST-standard
    scheme.
-5. Each key signs once. Signing two different things with one key can lose the funds. The wallet enforces this; never use
-   the same seed words on two devices at once.
-6. Solana's network itself (validators, consensus) still uses ordinary signatures.
+5. Use your seed words on one device at a time. Each key signs once and the wallet enforces this, but two devices at once
+   could sign two different things with one key, which can lose the funds.
 
 ## 3. The smallest build that gives real protection (devnet only)
 1. Pin WinterWallet at 672fc678. Vendor its `sdk/ts`. Use `winterwallet-core` 0.1.0 unchanged for all signing.
@@ -83,7 +84,11 @@ sentence is shown only after step 6 is green. The authors' program is used only 
 ## 4. Stacks
 - **Extension:** WXT 0.21.5 + React, Manifest V3, `@solana/web3.js` 1.x; v1 = popup + background worker only (create/restore,
   balances, deposit, send from vault, send from the Wallet (a plain SOL transfer its ordinary key signs, on the same send screen), receive; no dapp connect), WebAssembly signer in the background worker, seed words encrypted with PBKDF2 + AES-GCM (browser built-ins), plain CSS
-  + small JS for animations (entrypoints/popup/motion.tsx). Two cards: "Wallet" (pays fees) and "Vault" (protected), with a key-rotation animation on each spend.
+  + small JS for animations (entrypoints/popup/motion.tsx). One home (v0.1.3): the total balance, one row of Receive, Send and Deposit,
+  and two rows, "Wallet" (for everyday use, pays fees) and "Vault" (extra protection for savings); Send has a From switch (Wallet or
+  Vault), Receive shows both addresses with a QR code each (lean-qr, drawn in the popup), Max on Send and Deposit comes from the
+  background worker and keeps the Wallet's fee reserve. Technical details (addresses, key numbers, rent) sit behind a Details sheet,
+  with the key-rotation animation there. Three tabs: Home, Activity, Settings (the limits open from Settings).
 - **Website:** Astro static one-page site, same design tokens, CSS micro-animations, with the limits box from section 2.
 - Original design: our own name, logo, colours and copy. Nothing from Phantom.
 
@@ -102,8 +107,9 @@ sentence is shown only after step 6 is green. The authors' program is used only 
   (core/PROGRAM.md, "The fixed program").
 - No mainnet, no real funds, no new real wallets (the first plan; the mainnet beta followed on 7 Dec 2026).
 - No deposit cap and no audit words (8 Dec 2026): the wallet does not limit what a vault holds on either network (clusters.json
-  depositCapLamports is null on both; the 1 SOL mainnet cap of 7 Dec is gone), the label and limit 6 no longer say "unaudited",
+  depositCapLamports is null on both; the 1 SOL mainnet cap of 7 Dec is gone), the label no longer says "unaudited",
   limit 4 ends at "Not a NIST-standard scheme." (no review clause, as on the site), and "audited" stays on the never-said list.
+  The old limit 6 (Solana's network itself uses ordinary signatures) is gone from the box on both networks.
 - No edge-case work: no hardware wallets, no multi-device sync, no dapp connect in v1, no large token transactions that
   need the 4,096-byte format.
 

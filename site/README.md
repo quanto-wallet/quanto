@@ -1,7 +1,7 @@
 # Quanto website (the 2048bit extension)
 
-One static page (Astro) per network: what it is, how it works, how to install it, a live check of our program, the beta
-note and the limits box. The name "Quanto" and its descriptor ("the 2048bit quantum-resistant vault") live in one place,
+One static page (Astro) per network: what it is, how it works, how to install it, a live check of our program, "What it
+protects" (a card of its own, shown once the live check backs it), the beta note and the limits box ("Good to know"). The name "Quanto" and its descriptor ("the 2048bit quantum-resistant vault") live in one place,
 `src/brand.ts`. The look (`src/site.css`; a friendly, airy style, ours only): a pale
 lavender page, a floating white pill of section links with our cat and name at its left and a lilac Download at its right,
 a big rounded hero card in a soft violet-to-lavender gradient with our stickers (the cat tile, a key, a shield, sparkles),
@@ -10,10 +10,12 @@ extension's own screens as fanned popups rising out of the card's bottom edge (t
 card), then white rounded cards.
 One font, Plus Jakarta Sans (SIL Open Font License), self-hosted from its npm package: one latin woff2, preloaded; its
 licence is served at `/plus-jakarta-sans-OFL.txt`. Micro-animations follow what the visitor does (press, download, copy,
-hover lift, the logo's ghost cat, the live dot); after the first scroll, parts below the screen fade and rise in; the
-stickers bob twice as the page opens (under 5 s) and drift with scroll; the popups rise out of the card's edge, stacked,
-and fan out as it opens (or, if still below the screen at the first scroll, as they come into view); with reduced
-motion nothing moves. The cat is
+hover lift, the logo's ghost cat, the live dot, the main buttons leaning up to 4 px toward a mouse, an underline sliding
+in under a hovered top bar link); after the first scroll, parts below the screen fade and rise in, cards that come in
+together 70 ms apart, the How it works steps lighting up in turn and the shield in "What it protects" drawing itself; one
+soft sheen sweeps across the hero card as the page opens; the stickers bob twice as the page opens (under 5 s) and drift
+with scroll; the popups rise out of the card's edge, stacked, and fan out as it opens (or, if still below the screen at
+the first scroll, as they come into view); no animation library; with reduced motion nothing moves. The cat is
 white, so it always sits on its dark app tile (`src/tile.ts`, also served as `/quanto-tile.svg`), never on the page.
 The popups are `extension/screens/` (the extension e2e's screenshots): `scripts/copy-screens.mjs` copies the four that
 `scripts/screens.mjs` names (create, the recovery phrase with its words blurred by the e2e, home, send) to

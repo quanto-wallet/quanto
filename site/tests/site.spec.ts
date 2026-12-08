@@ -27,10 +27,10 @@ const NEVER_SAID = quoted(section2.match(/\*\*Never said:\*\*.*/)![0]).flatMap((
   const m = p.match(/^(.*\s)(\S+)\/(\S+)$/);
   return m ? [m[1] + m[2], m[1] + m[3]] : [p];
 });
-// The numbered "Not protected" items. A continuation line in brackets would be a note about the plan, which only
+// The numbered "Good to know" items. A continuation line in brackets would be a note about the plan, which only
 // makes sense inside DECISION.md, so it is not part of the limit's words.
 const LIMITS = section2
-  .split('**Not protected')[1]
+  .split('**Good to know')[1]
   .split(/\n(?=\d\. )/)
   .slice(1)
   .map((item) => owner8Dec(oneLine(item.replace(/^\d\. /, '').split('\n').filter((l) => !l.trim().startsWith('(')).join(' '))));
@@ -52,11 +52,11 @@ async function liveResult(page: Page) {
   return card;
 }
 
-test('DECISION.md section 2 parses into the label, the True sentence, the never-said phrases and 6 limits (guards the tests below)', () => {
+test('DECISION.md section 2 parses into the label, the True sentence, the never-said phrases and 5 limits (guards the tests below)', () => {
   expect(LABEL).toMatch(/^Quantum-resistant vault on Solana\./);
   expect(TRUE_SENTENCE).toMatch(/^Funds in the vault/);
   expect(NEVER_SAID).toEqual(['quantum proof', 'quantum-safe wallet', 'quantum-safe account', 'audited', 'NIST standard']);
-  expect(LIMITS).toHaveLength(6);
+  expect(LIMITS).toHaveLength(5);
 });
 
 test('hero: the mark, the headline "Quantum-resistant for [cat] everyone" as the page\'s one h1 (the name Quanto in the top bar, and beside "the 2048bit quantum-resistant vault" in the title), the "Devnet" badge on the first screen, two links: the download and "See how it works"; DECISION.md label word for word on the page; How it works', async ({ page }) => {
@@ -121,14 +121,24 @@ test('the served extension zip is the extension as it builds now: icon/128.png i
   expect(sha(served), 'the served zip is not a fresh build of the extension (npm run build -w extension, then build the site)').toBe(sha(fresh));
 });
 
-test('limits box: all 6 limits from DECISION.md section 2, word for word, in order, with the two removals (no "unaudited", no "independent review")', async ({ page }) => {
+test('limits box: all 5 limits from DECISION.md section 2, word for word, in order, with the two removals (no "unaudited", no "independent review"); no line about Solana\'s network itself', async ({ page }) => {
   await page.goto('/');
   const items = page.locator('#limits ol > li');
-  await expect(items).toHaveCount(6);
+  await expect(items).toHaveCount(5);
   for (const [i, limit] of LIMITS.entries()) {
     expect(oneLine((await items.nth(i).textContent())!)).toContain(limit);
   }
   expect(oneLine((await page.locator('#limits').textContent())!)).not.toMatch(/unaudited|independent review/i);
+  expect(oneLine(await page.locator('body').innerText())).not.toContain("Solana's network itself (validators, consensus) still uses ordinary signatures.");
+});
+
+// The box's heading: "Good to know" (it was "What it does not protect"), the same as DECISION.md section 2's.
+test('"Good to know": the box of limits is headed "Good to know", as DECISION.md section 2 heads it, and keeps its 5 items; nothing on the page says "does not protect" or "not protected"', async ({ page }) => {
+  expect(section2.match(/^\*\*(.+?) - shown/m)?.[1]).toBe('Good to know');
+  await page.goto('/');
+  await expect(page.locator('#limits h2')).toHaveText('Good to know');
+  await expect(page.locator('#limits ol > li')).toHaveCount(5);
+  expect(oneLine(await page.locator('body').innerText())).not.toMatch(/does not protect|not protected/i);
 });
 
 test('no "Never said" phrase anywhere in the built site, and the True sentence is in it for the live check to show', () => {
@@ -175,6 +185,38 @@ test("live panel: the authors' program reads as deployed and upgradeable by 21Vb
   // The page's claims about our own immutable copy would contradict the panel, so they are hidden.
   await expect(page.getByText(TRUE_SENTENCE)).toBeHidden();
   await expect(page.locator('.limits .note')).toBeHidden();
+});
+
+// "What it protects" as a card of its own, with the page's section spacing around it: 96-128 px on a desktop, 64 px on
+// a phone.
+test('"What it protects" is a card of its own with room around it: its own section, spaced like the others (96-128 px above it on a desktop, 64 px on a phone), a white rounded card with the heading, the True sentence and a shield; shown once the live check backs it', async ({ page }) => {
+  for (const [width, height, low, high] of [[1440, 900, 96, 128], [390, 844, 64, 64]] as const) {
+    await page.setViewportSize({ width, height });
+    await page.goto('/');
+    await liveResult(page);
+    const section = page.locator('section#protects');
+    await expect(section).toBeVisible();
+    const padTop = (selector: string) => page.locator(selector).evaluate((el) => parseFloat(getComputedStyle(el).paddingTop));
+    const own = await padTop('section#protects');
+    expect(own, `space above it at ${width} px`).toBeGreaterThanOrEqual(low);
+    expect(own, `space above it at ${width} px`).toBeLessThanOrEqual(high);
+    for (const other of ['#how', '#install', '#live', '#limits']) expect(await padTop(other), `${other} at ${width} px`).toBe(own);
+    // The room is really there: from the live panel's card to this card.
+    const live = (await page.locator('#live .card.live').boundingBox())!;
+    const card = section.locator('.card');
+    const box = (await card.boundingBox())!;
+    expect(box.y - (live.y + live.height), `space between the live card and this card at ${width} px`).toBeGreaterThanOrEqual(low);
+    const look = await card.evaluate((el) => {
+      const s = getComputedStyle(el);
+      return { bg: s.backgroundColor, radius: parseFloat(s.borderTopLeftRadius), pad: Math.min(parseFloat(s.paddingTop), parseFloat(s.paddingLeft)) };
+    });
+    expect(look.bg).toBe('rgb(255, 255, 255)');
+    expect(look.radius).toBeGreaterThanOrEqual(24);
+    expect(look.pad, `padding inside the card at ${width} px`).toBeGreaterThanOrEqual(width >= 760 ? 40 : 24);
+    await expect(card.getByRole('heading', { name: 'What it protects' })).toBeVisible();
+    await expect(card.getByText(TRUE_SENTENCE)).toBeVisible();
+    await expect(card.locator('svg.shield')).toBeVisible();
+  }
 });
 
 test('live panel: an address with nothing on devnet reads as not deployed', async ({ page }) => {
@@ -297,7 +339,7 @@ test('style: a pale lavender page; a floating white pill of links, centred and s
   expect(navStyle.bg).toBe('rgb(255, 255, 255)');
   expect(navStyle.radius, 'fully rounded').toBeGreaterThanOrEqual(nav.height / 2);
   expect(Math.abs(nav.x + nav.width / 2 - 720), 'centred').toBeLessThanOrEqual(2);
-  await expect(page.locator('.top nav a')).toHaveText(['How it works', 'Install', 'Live on devnet', 'Limits']);
+  await expect(page.locator('.top nav a')).toHaveText(['How it works', 'Install', 'Live on devnet', 'Good to know']);
   const brand = await box('.top .brand');
   await expect(page.locator('.top .brand')).toHaveText(OWNER.brand);
   const download = await box('.top .nav-dl');
@@ -546,6 +588,236 @@ test('motion of the new look: as the page opens the hero\'s stickers bob and its
   expect(await running()).toEqual([]);
 });
 
+// The v0.1.3 motion, tasteful and without libraries: (a) cards come in one after another, (b) the shield in "What it
+// protects" draws itself, (c) the main buttons lean toward a mouse, (d) one sheen sweeps across the hero card as the page
+// opens, (e) the How it works steps light up in turn, (f) an underline slides in under a top bar link. Each is read from
+// the rendered page (computed styles and the page's own animations); with reduced motion nothing moves and every end
+// state shows at once. The 5 s rule (nothing moves by itself for longer) is the motion test's above.
+const runningOn = (page: Page) =>
+  page.evaluate(() => document.getAnimations().filter((a) => a.playState === 'running').map((a) => (a as CSSAnimation).animationName ?? (a as CSSTransition).transitionProperty));
+const VIOLET = 'rgb(91, 63, 224)'; // our violet, #5B3FE0 (design/tokens.css --violet)
+const WASH = 'rgb(236, 232, 253)'; // the cards' soft tint, #ECE8FD
+
+test('motion (a): cards that come into view together come in one after another, each 60-80 ms after the card before it in its list (How it works, Install); before any scroll nothing waits', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/');
+  await liveResult(page);
+  for (const card of await page.locator('.cards > .card').all()) expect(await card.evaluate((el) => getComputedStyle(el).opacity)).toBe('1');
+  // When each card's fade-in starts: the frame it is set off in, plus its delay.
+  await page.evaluate(() => {
+    const w = window as unknown as { fades: { list: string; n: number; at: number }[] };
+    w.fades = [];
+    document.addEventListener('transitionrun', (e) => {
+      const el = e.target as HTMLElement;
+      if (e.propertyName !== 'opacity' || !el.matches('.cards > .card')) return;
+      const fade = el.getAnimations().find((a) => (a as CSSTransition).transitionProperty === 'opacity')!;
+      w.fades.push({ list: el.closest('section')!.id, n: [...el.parentElement!.children].indexOf(el), at: Number(document.timeline.currentTime) + Number(fade.effect!.getTiming().delay) });
+    });
+  });
+  await page.mouse.wheel(0, 200);
+  await expect.poll(() => page.locator('#how .cards > .card').evaluateAll((els) => els.every((el) => el.classList.contains('reveal-wait')))).toBe(true);
+  for (const [list, count] of [['how', 3], ['install', 4]] as const) {
+    await page.locator(`#${list} .cards`).scrollIntoViewIfNeeded();
+    await expect.poll(() => page.evaluate((list) => (window as unknown as { fades: { list: string }[] }).fades.filter((f) => f.list === list).length, list)).toBe(count);
+    const fades = await page.evaluate((list) => (window as unknown as { fades: { list: string; n: number; at: number }[] }).fades.filter((f) => f.list === list).sort((a, b) => a.n - b.n), list);
+    for (let i = 1; i < count; i++) {
+      const gap = fades[i].at - fades[i - 1].at;
+      expect(gap, `#${list}: card ${i + 1} starts ${gap} ms after card ${i}`).toBeGreaterThanOrEqual(60);
+      expect(gap, `#${list}: card ${i + 1} starts ${gap} ms after card ${i}`).toBeLessThanOrEqual(80);
+    }
+    await expect.poll(() => page.locator(`#${list} .cards > .card`).last().evaluate((el) => getComputedStyle(el).opacity)).toBe('1');
+  }
+});
+
+test('motion (b): the shield in "What it protects" draws itself (its strokes) when the card scrolls into view; drawn whole before any scroll, and at once with reduced motion', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  // How much of each of the shield's strokes shows (0 to 1), from its dash pattern.
+  const shown = () =>
+    page.locator('#protects svg.shield path').evaluateAll((els) =>
+      els.map((el) => {
+        const s = getComputedStyle(el);
+        if (s.strokeDasharray === 'none') return 1;
+        const length = Number(el.getAttribute('pathLength')) || (el as SVGPathElement).getTotalLength();
+        return Math.round(Math.max(0, Math.min(1, 1 - parseFloat(s.strokeDashoffset) / length)) * 100) / 100;
+      }),
+    );
+  await page.goto('/');
+  await liveResult(page);
+  await expect(page.locator('#protects')).toBeVisible();
+  const whole = (await shown()).map(() => 1);
+  expect(whole.length).toBeGreaterThan(0);
+  expect(await shown()).toEqual(whole);
+  await page.mouse.wheel(0, 200);
+  await expect.poll(shown).toEqual(whole.map(() => 0)); // the card is below the screen: the shield waits undrawn
+  await page.locator('#protects .card').scrollIntoViewIfNeeded();
+  await expect.poll(() => runningOn(page)).toContain('stroke-dashoffset'); // it draws, it does not just appear
+  await expect.poll(shown, { timeout: 4_000 }).toEqual(whole);
+
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/');
+  await liveResult(page);
+  await page.mouse.wheel(0, 200);
+  await page.waitForTimeout(300);
+  expect(await shown()).toEqual(whole);
+  await page.locator('#protects .card').scrollIntoViewIfNeeded();
+  expect(await shown()).toEqual(whole);
+  expect(await runningOn(page)).toEqual([]);
+});
+
+test('motion (c): with a mouse (a fine pointer) the main buttons (the download, "See how it works", the top bar\'s Download) lean 2-4 px toward it and settle back when it leaves; not with a touch screen (a coarse pointer), and not with reduced motion', async ({ page, browser }) => {
+  const lean = (p: Page, selector: string) =>
+    p.locator(selector).evaluate(async (el) => {
+      await Promise.all(el.getAnimations().map((a) => a.finished.catch(() => null)));
+      const t = getComputedStyle(el).translate;
+      if (t === 'none') return [0, 0];
+      const [x, y = '0'] = t.split(' ');
+      return [Math.round(parseFloat(x) * 100) / 100, Math.round(parseFloat(y) * 100) / 100];
+    });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/');
+  for (const selector of ['.hero .btn.primary', '.hero .btn.second', '.top .nav-dl']) {
+    const b = (await page.locator(selector).boundingBox())!;
+    const [cx, cy] = [b.x + b.width / 2, b.y + b.height / 2];
+    await page.mouse.move(cx + b.width * 0.4, cy, { steps: 4 }); // toward its right end
+    await expect.poll(async () => (await lean(page, selector))[0], `${selector} leans right`).toBeGreaterThanOrEqual(2);
+    let [x, y] = await lean(page, selector);
+    expect(x, selector).toBeLessThanOrEqual(4);
+    expect(Math.abs(y), selector).toBeLessThan(1);
+    await page.mouse.move(cx - b.width * 0.4, cy, { steps: 4 }); // toward its left end
+    await expect.poll(async () => (await lean(page, selector))[0], `${selector} leans left`).toBeLessThanOrEqual(-2);
+    [x] = await lean(page, selector);
+    expect(x, selector).toBeGreaterThanOrEqual(-4);
+    await page.mouse.move(cx, b.y + b.height + 160, { steps: 4 }); // away
+    await expect.poll(() => lean(page, selector), `${selector} settles back`).toEqual([0, 0]);
+  }
+
+  // A touch screen: no lean.
+  const touch = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const phone = await touch.newPage();
+  await phone.goto('/');
+  expect(await phone.evaluate(() => matchMedia('(pointer: fine)').matches)).toBe(false);
+  const p = (await phone.locator('.hero .btn.primary').boundingBox())!;
+  await phone.mouse.move(p.x + p.width * 0.9, p.y + p.height / 2, { steps: 4 });
+  await phone.waitForTimeout(400);
+  expect(await lean(phone, '.hero .btn.primary')).toEqual([0, 0]);
+  await touch.close();
+
+  // Reduced motion: no lean.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/');
+  const b = (await page.locator('.hero .btn.primary').boundingBox())!;
+  await page.mouse.move(b.x + b.width * 0.9, b.y + b.height / 2, { steps: 4 });
+  await page.waitForTimeout(400);
+  expect(await lean(page, '.hero .btn.primary')).toEqual([0, 0]);
+});
+
+test('motion (d): one soft sheen sweeps across the hero card once as the page opens, from past its left edge to past its right, done within 2.5 s; none with reduced motion', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  // The hero card's own animations (on the card or its ::before/::after), each read at its start and its end.
+  const sweeps = () =>
+    page.evaluate(() => {
+      const hero = document.querySelector('.hero')!;
+      return document
+        .getAnimations()
+        .filter((a) => (a.effect as KeyframeEffect).target === hero)
+        .map((a) => {
+          const fx = a.effect as KeyframeEffect;
+          const timing = fx.getComputedTiming();
+          const end = Number(timing.endTime);
+          const x = (ms: number) => {
+            a.currentTime = ms;
+            const t = getComputedStyle(hero, fx.pseudoElement ?? undefined).transform;
+            return t === 'none' ? 0 : new DOMMatrix(t).e;
+          };
+          const was = a.currentTime;
+          a.pause();
+          const out = { iterations: timing.iterations, end, from: x(Number(fx.getTiming().delay)), to: x(end - 1), width: hero.getBoundingClientRect().width };
+          a.currentTime = was;
+          a.play();
+          return out;
+        });
+    });
+  await page.goto('/');
+  const runs = await sweeps();
+  expect(runs).toHaveLength(1);
+  const [sheen] = runs;
+  expect(sheen.iterations, 'it sweeps once').toBe(1);
+  expect(sheen.end, 'done within 2.5 s of the page opening').toBeLessThanOrEqual(2_500);
+  expect(sheen.from, 'it starts past the card\'s left edge').toBeLessThanOrEqual(-sheen.width * 0.9);
+  expect(sheen.to, 'it ends past the card\'s right edge').toBeGreaterThanOrEqual(sheen.width * 0.9);
+
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/');
+  expect(await sweeps()).toEqual([]);
+});
+
+test('motion (e): the How it works steps light up one after another as they scroll into view (1, then 2, then 3) and stay lit in our violet; lit before any scroll, and at once with reduced motion', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const tiles = page.locator('#how .card .tile');
+  const colours = () => tiles.evaluateAll((els) => els.map((el) => getComputedStyle(el).backgroundColor));
+  await page.goto('/');
+  await liveResult(page);
+  expect(await colours()).toEqual([VIOLET, VIOLET, VIOLET]);
+  await page.mouse.wheel(0, 200);
+  await expect.poll(colours).toEqual([WASH, WASH, WASH]); // below the screen: the steps wait unlit
+  // The first frame in which each step's tile is no longer unlit, from the page's own frames.
+  await page.evaluate((unlit) => {
+    const els = [...document.querySelectorAll('#how .card .tile')];
+    const w = window as unknown as { lit: number[] };
+    w.lit = els.map(() => 0);
+    const look = (t: number) => {
+      els.forEach((el, i) => { if (!w.lit[i] && getComputedStyle(el).backgroundColor !== unlit) w.lit[i] = t; });
+      if (w.lit.some((v) => !v)) requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+  }, WASH);
+  await page.locator('#how .cards').scrollIntoViewIfNeeded();
+  await expect.poll(colours, { timeout: 4_000 }).toEqual([VIOLET, VIOLET, VIOLET]);
+  const lit = await page.evaluate(() => (window as unknown as { lit: number[] }).lit);
+  expect(lit[1] - lit[0], `step 2 lights ${lit[1] - lit[0]} ms after step 1`).toBeGreaterThanOrEqual(150);
+  expect(lit[2] - lit[1], `step 3 lights ${lit[2] - lit[1]} ms after step 2`).toBeGreaterThanOrEqual(150);
+  // Lit, the icon is white on our violet (6.5:1).
+  expect(await tiles.first().evaluate((el) => getComputedStyle(el).color)).toBe('rgb(255, 255, 255)');
+
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/');
+  await page.mouse.wheel(0, 200);
+  await page.waitForTimeout(300);
+  expect(await colours()).toEqual([VIOLET, VIOLET, VIOLET]);
+  expect(await runningOn(page)).toEqual([]);
+});
+
+test('motion (f): hovering a top bar link slides an underline in under it, in our violet, from its left; leaving slides it out; with reduced motion it shows at once', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const link = page.locator('.top nav a').first();
+  const line = () =>
+    link.evaluate((el) => {
+      const s = getComputedStyle(el, '::after');
+      const m = s.transform === 'none' ? new DOMMatrix() : new DOMMatrix(s.transform);
+      return { content: s.content, width: Math.round(m.a * 100) / 100, height: parseFloat(s.height), colour: s.backgroundColor, from: parseFloat(s.transformOrigin), bottom: parseFloat(s.bottom) };
+    });
+  await page.goto('/');
+  const before = await line();
+  expect(before.content, 'the underline is there, at no width').not.toBe('none');
+  expect(before.width).toBe(0);
+  await link.hover();
+  await expect.poll(() => page.evaluate(() => document.getAnimations().some((a) => a.playState === 'running' && (a.effect as KeyframeEffect).pseudoElement === '::after'))).toBe(true); // it slides
+  await expect.poll(async () => (await line()).width).toBe(1);
+  const shown = await line();
+  expect(shown.height).toBeGreaterThanOrEqual(2);
+  expect(shown.colour).toBe(VIOLET);
+  expect(shown.from, 'it grows from the left').toBe(0);
+  expect(shown.bottom, 'under the words, inside the pill').toBeGreaterThanOrEqual(0);
+  await page.mouse.move(640, 600);
+  await expect.poll(async () => (await line()).width).toBe(0);
+
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/');
+  await link.hover();
+  expect((await line()).width).toBe(1);
+  expect(await runningOn(page)).toEqual([]);
+});
+
 test('loads under 200 KB, and only from itself and the devnet RPC', async ({ page, baseURL }) => {
   const sizes: Promise<number>[] = [];
   const origins = new Set<string>();
@@ -559,6 +831,29 @@ test('loads under 200 KB, and only from itself and the devnet RPC', async ({ pag
   console.log(`page weight: ${total} bytes from the site`);
   expect(total).toBeLessThan(200 * 1024);
   expect([...origins].sort()).toEqual([baseURL, 'https://api.devnet.solana.com'].sort());
+});
+
+// The project's public source repository (the footer's "Source code" link).
+const SOURCE = 'https://github.com/quanto-wallet/quanto';
+
+test("/privacy on the devnet site: linked from the footer beside the Source code link; names devnet's RPC host as the one it talks to, says nothing is collected, has a contact placeholder and loads only from itself; the devnet site has no verify section or files (they describe the mainnet beta)", async ({ page, request, baseURL }) => {
+  await page.goto('/');
+  await expect(page.locator('#verify')).toHaveCount(0);
+  for (const path of ['/verify.txt', '/verify.json']) expect((await request.get(path)).status(), path).toBe(404);
+  const foot = page.locator('.foot');
+  await expect(foot.getByRole('link', { name: 'Source code', exact: true })).toHaveAttribute('href', SOURCE);
+  const link = foot.getByRole('link', { name: 'Privacy', exact: true });
+  await expect(link).toHaveAttribute('href', '/privacy');
+  await link.click();
+  await expect(page).toHaveURL(/\/privacy\/?$/);
+  const origins = new Set<string>();
+  page.on('request', (r) => origins.add(new URL(r.url()).origin));
+  await page.reload({ waitUntil: 'load' });
+  await expect(page.locator('h1')).toHaveText('Privacy');
+  const text = oneLine(await page.locator('main').innerText());
+  for (const fact of [/made and kept on your device/i, /encrypted with your password/i, /we collect nothing/i, /Solana devnet RPC \(api\.devnet\.solana\.com\)/, /IP address/, /CONTACT_EMAIL_TBD/]) expect(text).toMatch(fact);
+  expect(text).not.toMatch(/mainnet/i);
+  expect([...origins]).toEqual([baseURL]);
 });
 
 for (const [name, viewport] of [['desktop', { width: 1280, height: 800 }], ['phone', { width: 360, height: 740 }]] as const) {

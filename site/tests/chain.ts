@@ -29,7 +29,7 @@ export async function rpc(url: string, method: string, params: unknown[] = []): 
   }
 }
 
-export type ChainStatus = { state: 'none' | 'other' | 'upgradeable' | 'differs' | 'immutable'; authority?: string | null; size?: number; sha256?: string | null };
+export type ChainStatus = { state: 'none' | 'other' | 'upgradeable' | 'differs' | 'immutable'; programData?: string; authority?: string | null; size?: number; sha256?: string | null };
 
 export async function chainStatus(url: string, programId: string): Promise<ChainStatus> {
   const acc = (await rpc(url, 'getAccountInfo', [programId, { encoding: 'base64' }])).value;
@@ -37,7 +37,8 @@ export async function chainStatus(url: string, programId: string): Promise<Chain
   const raw = Buffer.from(acc.data[0], 'base64');
   // An upgradeable-loader Program account: u32 tag 2, then the 32-byte address of its ProgramData account.
   if (!acc.executable || acc.owner !== LOADER || raw.length < 36 || raw.readUInt32LE(0) !== 2) return { state: 'other' };
-  const pd = (await rpc(url, 'getAccountInfo', [base58(raw.subarray(4, 36)), { encoding: 'base64' }])).value;
+  const programData = base58(raw.subarray(4, 36));
+  const pd = (await rpc(url, 'getAccountInfo', [programData, { encoding: 'base64' }])).value;
   if (!pd) return { state: 'other' };
   // ProgramData: u32 tag 3, u64 slot, Option<Pubkey> authority (1 + 32 bytes), then the program bytes.
   const data = Buffer.from(pd.data[0], 'base64');
@@ -45,7 +46,7 @@ export async function chainStatus(url: string, programId: string): Promise<Chain
   const { soLen, soSha256 } = clusters.program;
   const sha256 = Number.isInteger(soLen) && data.length >= 45 + soLen ? createHash('sha256').update(data.subarray(45, 45 + soLen)).digest('hex') : null;
   const state = authority ? 'upgradeable' : sha256 !== null && sha256 === soSha256 ? 'immutable' : 'differs';
-  return { state, authority, size: data.length - 45, sha256 };
+  return { state, programData, authority, size: data.length - 45, sha256 };
 }
 
 // The panel's headline for each state (the page's words).

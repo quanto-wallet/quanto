@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
+import { generate } from "lean-qr";
 import markUrl from "../../../design/mark.svg";
 import { call } from "../../lib/api";
 import { NAME } from "../../lib/cluster";
@@ -6,9 +7,10 @@ import type { ActivityRow, Created, Home, Limits, Review, Status } from "../../l
 import { cluster } from "../../lib/network";
 import { MIN_PASSWORD, passwordHint } from "../../lib/password";
 import { exactSol, formatSol, toLamports } from "../../lib/sol";
-import { LABEL, LIMITS, STATUS_LINE, TRUE_SENTENCE } from "../../lib/words";
+import { LABEL, LIMITS, LIMITS_TITLE, SHOWN_LIMITS, STATUS_LINE, TRUE_SENTENCE } from "../../lib/words";
 import { Amount, KeyChain, Ticker } from "./motion";
 
+type From = "wallet" | "vault";
 type Screen =
   | { name: "loading" }
   | { name: "welcome" }
@@ -19,16 +21,21 @@ type Screen =
   | { name: "unlock" }
   | { name: "home" }
   | { name: "deposit" }
-  | { name: "send"; from: "wallet" | "vault" }
-  | { name: "receive"; which: "wallet" | "vault" }
+  /** from: where the From switch starts (the Wallet unless the caller says otherwise). */
+  | { name: "send"; from?: From }
+  | { name: "receive" }
   | { name: "activity" }
   | { name: "settings" };
+/** The sheets over a screen: the limits, and the Details behind each home row (the technical words stay there, off the main screens). */
+type Sheet = "limits" | "wallet" | "vault";
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
 const field = (f: FormData, name: string) => String(f.get(name) ?? "");
 const Network = cluster.name[0]!.toUpperCase() + cluster.name.slice(1);
 const mainnet = cluster.name === "mainnet";
+/** An address in groups of four, easy to compare by eye. */
+const groups = (a: string) => a.match(/.{1,4}/g)!.map((g, i) => <span key={i}>{g}</span>);
 
 /** A form's busy flag and error line. */
 function useAction() {
@@ -52,13 +59,14 @@ export function App() {
   const [screen, setScreen] = useState<Screen>({ name: "loading" });
   const [status, setStatus] = useState<Status | null>(null);
   const [home, setHome] = useState<Home | null>(null);
-  const [limitsOpen, setLimitsOpen] = useState(false);
+  const [sheet, setSheet] = useState<Sheet | null>(null);
   const [fault, setFault] = useState<string | null>(null);
 
   // The wallet locked (Lock, auto-lock after 15 minutes idle, or a restarted worker): back to the password. Whatever screen was open goes,
   // with any secret on it (the recovery phrase, the private key).
   const locked = useCallback(() => {
     setHome(null);
+    setSheet(null);
     setStatus((s) => s && { ...s, phase: "locked" });
     setScreen({ name: "unlock" });
   }, []);
@@ -114,7 +122,7 @@ export function App() {
     await call({ type: "backedUp" });
     await goHome();
   };
-  const closeLimits = useCallback(() => setLimitsOpen(false), []);
+  const closeSheet = useCallback(() => setSheet(null), []);
 
   let body: ReactNode = null;
   let title: string | null = null;
@@ -123,7 +131,7 @@ export function App() {
       body = <section className="screen" />;
       break;
     case "welcome":
-      body = <Welcome onCreate={() => setScreen({ name: "password" })} onRestore={() => setScreen({ name: "restore" })} onLimits={() => setLimitsOpen(true)} />;
+      body = <Welcome onCreate={() => setScreen({ name: "password" })} onRestore={() => setScreen({ name: "restore" })} onLimits={() => setSheet("limits")} />;
       break;
     case "password":
       title = "New wallet · 1 of 2";
@@ -154,6 +162,7 @@ export function App() {
           home={home}
           onBackup={backup}
           go={setScreen}
+          onDetails={setSheet}
           onRetried={async () => {
             await call({ type: "retry" });
             await refresh();
@@ -162,16 +171,16 @@ export function App() {
       );
       break;
     case "deposit":
-      title = "Deposit to vault";
+      title = "Deposit to your Vault";
       body = home && <Deposit home={home} onDone={goHome} />;
       break;
     case "send":
-      title = screen.from === "wallet" ? "Send from wallet" : "Send from vault";
-      body = home && <Send home={home} from={screen.from} onDone={goHome} />;
+      title = "Send";
+      body = home && <Send home={home} start={screen.from ?? "wallet"} onDone={goHome} />;
       break;
     case "receive":
-      title = screen.which === "wallet" ? "Receive to wallet" : "Receive to vault";
-      body = home && <Receive home={home} which={screen.which} />;
+      title = "Receive";
+      body = home && <Receive home={home} />;
       break;
     case "activity":
       title = "Activity";
@@ -179,7 +188,7 @@ export function App() {
       break;
     case "settings":
       title = "Settings";
-      body = <Settings onLocked={locked} />;
+      body = <Settings onLocked={locked} onLimits={() => setSheet("limits")} />;
       break;
   }
 
@@ -198,7 +207,18 @@ export function App() {
           <img src={markUrl} width="24" height="24" alt="" />
         )}
         {title ? <span className="title">{title}</span> : <Wordmark />}
-        {status && <span className="net">{status.practice ? `practice · local${mainnet ? " · mainnet rules" : ""}` : cluster.name}</span>}
+        <span className="bar-end">
+          {/* The network pill on home only, so the titles of the other screens stay on one line. */}
+          {status && screen.name === "home" && <span className="net">{status.practice ? `practice · local${mainnet ? " · mainnet rules" : ""}` : cluster.name}</span>}
+          {unlocked && (
+            <button className="icon-btn" onClick={lock} aria-label="Lock" title="Lock">
+              <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
+                <rect x="3.5" y="8" width="11" height="8" rx="2" fill="none" stroke="currentColor" strokeWidth="1.6" />
+                <path d="M6 8V5.8a3 3 0 0 1 6 0V8" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+              </svg>
+            </button>
+          )}
+        </span>
       </header>
       {cluster.banner && (
         <p className="beta-banner" data-testid="beta-banner">
@@ -206,7 +226,7 @@ export function App() {
         </p>
       )}
 
-      <main key={screen.name === "receive" ? `receive-${screen.which}` : screen.name} className="screen-wrap">
+      <main key={screen.name} className="screen-wrap">
         {body}
       </main>
 
@@ -224,15 +244,15 @@ export function App() {
           <button aria-current={screen.name === "activity" ? "page" : undefined} onClick={() => setScreen({ name: "activity" })}>
             Activity
           </button>
-          <button onClick={() => setLimitsOpen(true)}>Limits</button>
           <button aria-current={screen.name === "settings" ? "page" : undefined} onClick={() => setScreen({ name: "settings" })}>
             Settings
           </button>
-          <button onClick={lock}>Lock</button>
         </nav>
       )}
 
-      {limitsOpen && <LimitsSheet onClose={closeLimits} />}
+      {sheet === "limits" && <LimitsSheet onClose={closeSheet} />}
+      {sheet === "wallet" && home && <WalletDetails home={home} onClose={closeSheet} />}
+      {sheet === "vault" && home && <VaultDetails home={home} onClose={closeSheet} />}
     </div>
   );
 }
@@ -260,7 +280,7 @@ function ErrorLine({ error }: { error: string | null }) {
   ) : null;
 }
 
-/** The first screen: plain words only (the technical label is in the limits sheet behind "What it does not protect"). */
+/** The first screen: plain words only (the technical label is in the limits sheet behind "Good to know"). */
 function Welcome({ onCreate, onRestore, onLimits }: { onCreate: () => void; onRestore: () => void; onLimits: () => void }) {
   return (
     <section className="screen center">
@@ -280,7 +300,7 @@ function Welcome({ onCreate, onRestore, onLimits }: { onCreate: () => void; onRe
           I already have a wallet
         </button>
         <button className="link" onClick={onLimits}>
-          What it does not protect
+          {LIMITS_TITLE}
         </button>
       </div>
     </section>
@@ -517,107 +537,138 @@ function Unlock({ onUnlocked, onRestore }: { onUnlocked: () => Promise<void>; on
   );
 }
 
-function HomeScreen({ home, onBackup, go, onRetried }: { home: Home; onBackup: () => Promise<void>; go: (s: Screen) => void; onRetried: () => Promise<void> }) {
+/** The icons of home's three actions: drawn here, so nothing is fetched. */
+const ICONS = {
+  receive: "M9 3v10M4.5 8.5 9 13l4.5-4.5M4 15.5h10",
+  send: "M5 13 13 5M6.5 5H13v6.5",
+  deposit: "M9 2.5 3.5 4.8v4.1c0 3.3 2.3 5.7 5.5 6.6 3.2-.9 5.5-3.3 5.5-6.6V4.8L9 2.5ZM9 6v5M6.8 8.8 9 11l2.2-2.2",
+};
+
+function Action({ name, icon, primary, onClick }: { name: string; icon: keyof typeof ICONS; primary?: boolean; onClick: () => void }) {
+  return (
+    <button className={`action${primary ? " primary" : ""}`} onClick={onClick}>
+      <span className="action-icon" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 18 18">
+          <path d={ICONS[icon]} fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      </span>
+      {name}
+    </button>
+  );
+}
+
+/** Home: the total, one row of actions, then the Wallet and the Vault. Plain words only; the technical detail of each is behind its
+ *  Details sheet. */
+function HomeScreen({
+  home,
+  onBackup,
+  go,
+  onDetails,
+  onRetried,
+}: {
+  home: Home;
+  onBackup: () => Promise<void>;
+  go: (s: Screen) => void;
+  onDetails: (s: Sheet) => void;
+  onRetried: () => Promise<void>;
+}) {
   const { backupDue, wallet, vault } = home;
   const { busy, error, run } = useAction();
+  const noVault = vault.state === "none" || vault.state === "closed";
   return (
-    <section className="screen">
+    <section className="screen home">
       {backupDue && (
         <button className="warn" data-testid="backup-due" onClick={() => void onBackup()}>
           Back up your recovery phrase
         </button>
       )}
-      <article className="card lift" data-testid="wallet-card">
-        <header className="card-head">
-          <h2>Wallet</h2>
-          <span className="tag">pays fees · ordinary key</span>
-        </header>
-        <Amount id="wallet" lamports={wallet.lamports} />
-        <p className="addr mono">{short(wallet.address)}</p>
-        <div className="row">
-          <button className="btn soft" onClick={() => go({ name: "send", from: "wallet" })}>
-            Send
-          </button>
-          <button className="btn soft" onClick={() => go({ name: "receive", which: "wallet" })}>
-            Receive
-          </button>
-          {cluster.name === "devnet" && (
-            <a className="btn ghost" href="https://faucet.solana.com" target="_blank" rel="noreferrer">
-              Get {cluster.name} SOL ↗
-            </a>
+      {noVault && (
+        // The first step for a new wallet: SOL into the Wallet, then into the Vault.
+        <div className="first-run" data-testid="first-run-hint">
+          {wallet.lamports === 0 ? (
+            <>
+              <p>Add SOL to get started</p>
+              <button className="btn soft small" onClick={() => go({ name: "receive" })}>
+                Receive
+              </button>
+            </>
+          ) : (
+            <>
+              <p>Move SOL into your Vault to protect it</p>
+              <button className="btn primary small" onClick={() => go({ name: "deposit" })}>
+                Deposit
+              </button>
+            </>
           )}
+        </div>
+      )}
+      <div className="card total" data-testid="total">
+        <span className="sub">Total balance</span>
+        <Amount id="total" lamports={wallet.lamports + vault.lamports} />
+        <div className="actions" data-testid="actions">
+          <Action name="Receive" icon="receive" onClick={() => go({ name: "receive" })} />
+          <Action name="Send" icon="send" onClick={() => go({ name: "send" })} />
+          <Action name="Deposit" icon="deposit" primary onClick={() => go({ name: "deposit" })} />
+        </div>
+        {cluster.name === "devnet" && (
+          <a className="link" href="https://faucet.solana.com" target="_blank" rel="noreferrer">
+            Get {cluster.name} SOL ↗
+          </a>
+        )}
+      </div>
+
+      <article className="card account" data-testid="wallet-card">
+        <div className="account-name">
+          <h2>Wallet</h2>
+          <p className="sub">For everyday use</p>
+        </div>
+        <div className="account-end">
+          <Amount id="wallet" lamports={wallet.lamports} />
+          <button className="link" onClick={() => onDetails("wallet")}>
+            Details
+          </button>
         </div>
       </article>
 
-      <article className={`card lift vault ${vault.state}`} data-testid="vault-card" data-state={vault.state}>
-        <header className="card-head">
+      <article className={`card account vault ${vault.state}`} data-testid="vault-card" data-state={vault.state}>
+        <div className="account-name">
           <h2>Vault</h2>
-          <span className="tag">one-time keys</span>
-        </header>
-        {vault.state === "open" && (
-          <>
+          <p className="sub">Extra protection for savings</p>
+        </div>
+        <div className="account-end">
+          {vault.state === "open" || vault.state === "elsewhere" ? (
             <Amount id="vault" lamports={vault.lamports} />
-            <KeyChain key={vault.key} live={vault.key} />
-            <p className="machine" data-testid="vault-key" data-key={vault.key}>
-              key {vault.key} of 2³² · root <Ticker id="root" text={vault.root.slice(0, 8)} />…
-            </p>
-            {vault.waiting && !vault.refused && (
-              <p className="warn" data-testid="vault-waiting">
-                Key {vault.key} signed a send that has not landed yet. Your next vault action sends it first, with the same signature.
-              </p>
-            )}
-            {vault.refused && (
-              <div className="warn" data-testid="vault-refused">
-                <p>
-                  Key {vault.key}'s signed send was refused on chain: {vault.refused}. Only that exact send can ever go out with key {vault.key}, so
-                  nothing new is signed and it is not sent again on its own.
-                </p>
-                <ErrorLine error={error} />
-                <button className="btn soft" disabled={busy} onClick={() => run(onRetried)}>
-                  {busy ? "Sending…" : "Send that same send again"}
-                </button>
-              </div>
-            )}
-            <div className="row">
-              <button className="btn primary" onClick={() => go({ name: "deposit" })}>
-                Deposit
-              </button>
-              <button className="btn soft" onClick={() => go({ name: "send", from: "vault" })}>
-                Send
-              </button>
-              <button className="btn soft" onClick={() => go({ name: "receive", which: "vault" })}>
-                Receive
-              </button>
-            </div>
-          </>
+          ) : vault.state === "none" ? (
+            <span className="sub">Empty. Deposit to start.</span>
+          ) : (
+            <span className="sub" data-testid="vault-closed">
+              Closed. Your next deposit opens a new one.
+            </span>
+          )}
+          <button className="link" onClick={() => onDetails("vault")}>
+            Details
+          </button>
+        </div>
+        {vault.state === "open" && vault.waiting && !vault.refused && (
+          <p className="warn" data-testid="vault-waiting">
+            A send from your Vault has not arrived yet. Your next Vault action sends it first, exactly as it was signed.
+          </p>
         )}
-        {vault.state === "none" && (
-          <>
-            <p className="note">No vault yet. Your first deposit opens it; key 0 signs that once.</p>
-            <div className="row">
-              <button className="btn primary" onClick={() => go({ name: "deposit" })}>
-                Deposit
-              </button>
-            </div>
-          </>
-        )}
-        {vault.state === "closed" && (
-          <>
-            <p className="note" data-testid="vault-closed">
-              Closed for good: everything above its rent was sent out, and its address and keys are never used again. Your next deposit opens a
-              new vault (vault {vault.number + 1}) at a new address.
+        {vault.state === "open" && vault.refused && (
+          <div className="warn" data-testid="vault-refused">
+            <p>
+              A send from your Vault was refused by the network: {vault.refused}. Only that exact send can go out next, so nothing new is
+              signed and it is not sent again on its own.
             </p>
-            <div className="row">
-              <button className="btn primary" onClick={() => go({ name: "deposit" })}>
-                Deposit
-              </button>
-            </div>
-          </>
+            <ErrorLine error={error} />
+            <button className="btn soft" disabled={busy} onClick={() => run(onRetried)}>
+              {busy ? "Sending…" : "Send that same send again"}
+            </button>
+          </div>
         )}
         {vault.state === "elsewhere" && (
           <p className="note">
-            The vault on chain is at a different key than this device knows, so nothing is signed here. Use this recovery phrase on one
-            device only.
+            This Vault was used from another device, so this device signs nothing for it. Use your recovery phrase on one device at a time.
           </p>
         )}
       </article>
@@ -625,8 +676,40 @@ function HomeScreen({ home, onBackup, go, onRetried }: { home: Home; onBackup: (
   );
 }
 
+/** The amount field with what is available and Max. Max fills in the worker's number (it knows the fee and the fee reserve); the person
+ *  still sees it and still goes through the review. */
+function AmountField({ available, max, input, placeholder }: { available: number; max: number; input: RefObject<HTMLInputElement | null>; placeholder: string }) {
+  return (
+    <div className="field">
+      <div className="field-head">
+        <label htmlFor="amount">Amount (SOL)</label>
+        <span data-testid="available" data-lamports={available}>
+          {formatSol(available)} SOL available
+        </span>
+      </div>
+      <div className="with-max">
+        <input id="amount" name="amount" ref={input} inputMode="decimal" required autoComplete="off" placeholder={placeholder} />
+        <button
+          type="button"
+          className="max"
+          data-testid="max"
+          data-lamports={max}
+          disabled={max <= 0}
+          onClick={() => {
+            input.current!.value = exactSol(max);
+            input.current!.focus();
+          }}
+        >
+          Max
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function Deposit({ home, onDone }: { home: Home; onDone: () => Promise<void> }) {
   const { busy, error, run } = useAction();
+  const amount = useRef<HTMLInputElement>(null);
   const opening = home.vault.state === "none" || home.vault.state === "closed"; // after Close, the next vault opens
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -640,41 +723,51 @@ function Deposit({ home, onDone }: { home: Home; onDone: () => Promise<void> }) 
   return (
     <section className="screen">
       <form className="card" onSubmit={submit}>
-        <p className="note">
-          From your Wallet ({formatSol(home.wallet.lamports)} SOL) into the vault.
-          {opening &&
-            ` This deposit opens ${home.vault.state === "closed" ? "a new vault at a new address" : "the vault"}: key 0 signs once, and the vault holds ${exactSol(home.vault.rent)} SOL of rent for good.`}
-        </p>
-        <Field label="Amount (SOL)">
-          <input name="amount" inputMode="decimal" required autoComplete="off" placeholder="0.5" />
-        </Field>
+        <p className="note">From your Wallet into your Vault.</p>
+        {opening && (
+          <p className="note" data-testid="opening-note">
+            {home.vault.state === "closed" ? "Your last Vault is closed, so this deposit opens a new one at a new address. " : "This first deposit opens your Vault. "}
+            Opening it keeps {exactSol(home.vault.rent)} SOL locked in it for good.
+          </p>
+        )}
+        <AmountField available={home.wallet.lamports} max={home.wallet.maxDeposit} input={amount} placeholder="0.5" />
+        <p className="hint">Max leaves a little SOL in your Wallet to pay your Vault's network fees.</p>
         <ErrorLine error={error} />
         <button className="btn primary block" disabled={busy}>
-          {busy ? (opening ? "Opening the vault…" : "Depositing…") : "Deposit"}
+          {busy ? (opening ? "Opening your Vault…" : "Depositing…") : "Deposit"}
         </button>
       </form>
     </section>
   );
 }
 
-/** The one send screen: from the vault (a one-time key signs) or, from the Wallet card, a plain transfer its ordinary key signs.
- *  The form only asks the worker for a review (audit M4); nothing is signed until the person presses Confirm on it. */
-function Send({ home, from, onDone }: { home: Home; from: "wallet" | "vault"; onDone: () => Promise<void> }) {
+/** The one send screen: From the Wallet (a plain transfer) or from the Vault (a one-time key signs it). The form only asks the worker
+ *  for a review (audit M4); nothing is signed until the person presses Confirm on it. */
+function Send({ home, start, onDone }: { home: Home; start: From; onDone: () => Promise<void> }) {
+  const vaultOpen = home.vault.state === "open";
+  const [from, setFrom] = useState<From>(start === "vault" && vaultOpen ? "vault" : "wallet");
   const { busy, error, run, setError } = useAction();
   const [all, setAll] = useState(false);
   const [review, setReview] = useState<Review | null>(null);
+  const amount = useRef<HTMLInputElement>(null);
   const wallet = from === "wallet";
-  const { key, sendable, rent, waiting } = home.vault;
-  const signer = waiting ? key + 1 : key; // a waiting send goes out first with its own key
+  const { sendable, rent, waiting } = home.vault;
+  const pick = (f: From) => {
+    setFrom(f);
+    setAll(false);
+    setError(null);
+  };
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
     void run(async () => {
       const to = field(f, "to");
       if (all) return setReview(await call<Review>({ type: "review", kind: "sendAll", to }));
-      const amount = toLamports(field(f, "amount"));
-      if (!wallet && amount > BigInt(sendable)) throw new Error(`The vault can send up to ${exactSol(sendable)} SOL and stay open; use Send all to empty it`);
-      setReview(await call<Review>({ type: "review", kind: wallet ? "walletSend" : "send", to, lamports: amount.toString() }));
+      const lamports = toLamports(field(f, "amount"));
+      if (!wallet && lamports > BigInt(sendable)) {
+        throw new Error(`Your Vault can send up to ${exactSol(sendable)} SOL and stay open; tick "Empty and close this Vault" to send everything`);
+      }
+      setReview(await call<Review>({ type: "review", kind: wallet ? "walletSend" : "send", to, lamports: lamports.toString() }));
     });
   };
   // Confirm sends exactly what the review showed: the receiver as the worker decoded it and the worker's amount.
@@ -684,46 +777,40 @@ function Send({ home, from, onDone }: { home: Home; from: "wallet" | "vault"; on
       else await call({ type: r.kind, to: r.to, lamports: r.lamports });
       await onDone();
     });
-  if (!wallet && home.vault.state !== "open") return <section className="screen" />;
   return (
     <section className="screen">
       <form className="card" onSubmit={submit} hidden={!!review}>
-        {wallet ? (
-          <p className="note">
-            From your Wallet ({formatSol(home.wallet.lamports)} SOL). Its ordinary key signs this send, and the network fee comes out of the
-            Wallet too.
-          </p>
-        ) : (
-          <p className="note">
-            {waiting && `First, key ${key}'s waiting send goes out with its same signature. `}
-            One-time key {signer} signs this send, once. Key {signer + 1} takes over after it.
+        <fieldset className="switch" data-testid="from">
+          <legend>From</legend>
+          {(["wallet", "vault"] as const).map((f) => (
+            <label key={f} className={from === f ? "on" : undefined}>
+              <input type="radio" name="from" value={f} checked={from === f} disabled={f === "vault" && !vaultOpen} onChange={() => pick(f)} />
+              {f === "wallet" ? "Wallet" : "Vault"}
+            </label>
+          ))}
+        </fieldset>
+        {!wallet && waiting && (
+          <p className="note" data-testid="send-waiting">
+            First, your earlier Vault send that has not arrived yet goes out, exactly as it was signed.
           </p>
         )}
+        {/* Focused on open, so a copied address goes in with Ctrl+V and no click (no clipboard permission is needed for that). */}
         <Field label="To (Solana address)">
-          <textarea name="to" rows={2} required autoComplete="off" spellCheck={false} />
+          <textarea name="to" rows={2} required autoComplete="off" spellCheck={false} autoFocus />
         </Field>
-        {!all && (
-          <>
-            <Field label="Amount (SOL)">
-              <input name="amount" inputMode="decimal" required autoComplete="off" placeholder="0.1" />
-            </Field>
-            {!wallet && (
-              <p className="hint">
-                Up to {exactSol(sendable)} SOL. The vault keeps {exactSol(rent)} SOL of rent while it is open.
-              </p>
-            )}
-          </>
-        )}
+        {!all && <AmountField key={from} available={wallet ? home.wallet.lamports : sendable} max={wallet ? home.wallet.maxSend : sendable} input={amount} placeholder="0.1" />}
+        {wallet && vaultOpen && <p className="hint">Max leaves a little SOL in your Wallet to pay your Vault's network fees.</p>}
+        {!wallet && !all && <p className="hint">A small {exactSol(rent)} SOL stays locked while the Vault is open.</p>}
         {!wallet && (
           <label className="check">
             <input type="checkbox" checked={all} onChange={(e) => setAll(e.currentTarget.checked)} />
-            <span>Send all ({exactSol(sendable)} SOL) and close the vault</span>
+            <span>Empty and close this Vault ({exactSol(sendable)} SOL)</span>
           </label>
         )}
         {all && (
-          <p className="warn">
-            Closing is for good: this vault's address and keys are never used again, and its {exactSol(rent)} SOL of rent stays in the closed
-            account. A later deposit opens a new vault at a new address.
+          <p className="warn" data-testid="close-warning">
+            Closing is for good: this Vault's address is never used again, and its {exactSol(rent)} SOL stays locked in the closed account. A
+            later deposit opens a new Vault at a new address.
           </p>
         )}
         {!review && <ErrorLine error={error} />}
@@ -747,35 +834,31 @@ function Send({ home, from, onDone }: { home: Home; from: "wallet" | "vault"; on
   );
 }
 
-/** Everything a signature will commit to, as the worker decoded it. Nothing is signed until Confirm. */
+/** Everything a signature will commit to, as the worker decoded it. Nothing is signed until Confirm. Which key signs is behind Details. */
 function ReviewCard({ review, busy, error, onConfirm, onEdit }: { review: Review; busy: boolean; error: string | null; onConfirm: () => void; onEdit: () => void }) {
   const { kind, to, lamports, fee, feePayer, key, waitingKey, warnings } = review;
   return (
     <div className="card" data-testid="review">
-      <h2>Review: nothing is signed yet</h2>
+      <h2>Check before you send</h2>
       <dl className="facts">
         <dt>To</dt>
         <dd className="addr-full mono" data-testid="review-to" data-address={to}>
-          {to.match(/.{1,4}/g)!.map((g, i) => (
-            <span key={i}>{g}</span>
-          ))}
+          {groups(to)}
         </dd>
         <dt>Amount</dt>
         <dd data-testid="review-amount" data-lamports={lamports}>
-          {exactSol(BigInt(lamports))} SOL{kind === "sendAll" && ", everything above the vault's rent; it closes for good"}
+          {exactSol(BigInt(lamports))} SOL{kind === "sendAll" && ", everything your Vault can send; it closes for good"}
         </dd>
+        <dt>From</dt>
+        <dd>{key === null ? "Your Wallet" : "Your Vault"}</dd>
         <dt>Network fee</dt>
         <dd data-testid="review-fee" data-lamports={fee}>
           {exactSol(fee)} SOL, paid by the Wallet <span className="mono">{short(feePayer)}</span>
         </dd>
-        <dt>Signed by</dt>
-        <dd data-testid="review-key" data-key={key ?? "wallet"}>
-          {key === null ? "The Wallet's ordinary key" : `One-time key ${key}, once. Key ${key + 1} takes over after it.`}
-        </dd>
       </dl>
       {waitingKey !== null && (
-        <p className="warn" data-testid="review-waiting">
-          First, key {waitingKey}'s waiting send goes out with its same signature.
+        <p className="warn" data-testid="review-waiting" data-key={waitingKey}>
+          First, your earlier Vault send that has not arrived yet goes out, exactly as it was signed.
         </p>
       )}
       {/* Warnings about the receiver (a reserved, executable or program-owned receiver is refused before this screen). */}
@@ -786,9 +869,19 @@ function ReviewCard({ review, busy, error, onConfirm, onEdit }: { review: Review
           </p>
         ))}
       </div>
+      <details className="more">
+        <summary>Details</summary>
+        <dl className="facts">
+          <dt>Signed by</dt>
+          <dd data-testid="review-key" data-key={key ?? "wallet"}>
+            {key === null ? "The Wallet's ordinary key (Ed25519)." : `One-time key ${key}, once. Key ${key + 1} takes over after it.`}
+            {waitingKey !== null && ` Key ${waitingKey}'s waiting send goes out first, with its same signature.`}
+          </dd>
+        </dl>
+      </details>
       <ErrorLine error={error} />
       <button className="btn primary block" disabled={busy} onClick={onConfirm}>
-        {busy ? (key === null ? "Sending…" : `Signing with key ${key}…`) : "Confirm"}
+        {busy ? "Sending…" : "Confirm"}
       </button>
       <button type="button" className="link" disabled={busy} onClick={onEdit}>
         Back to edit
@@ -797,31 +890,73 @@ function ReviewCard({ review, busy, error, onConfirm, onEdit }: { review: Review
   );
 }
 
-function Receive({ home, which }: { home: Home; which: "wallet" | "vault" }) {
-  const [copied, setCopied] = useState(false);
+/** A QR code of `text`, drawn on a canvas in the popup (lean-qr, bundled: nothing is fetched). The code holds the plain address, which
+ *  every wallet and exchange reads. */
+function QrCode({ text }: { text: string }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    generate(text).toCanvas(canvas.current!, { on: [30, 36, 51, 255], off: [255, 255, 255, 255], pad: 4 });
+  }, [text]);
+  return <canvas ref={canvas} className="qr" data-testid="qr" role="img" aria-label="QR code of the address" />;
+}
+
+/** Receive: one screen, a row each for the Wallet and the Vault, each with Copy and a QR code. */
+function Receive({ home }: { home: Home }) {
+  const [qr, setQr] = useState<From | null>(null);
+  const [copied, setCopied] = useState<From | null>(null);
   // The vault's address is shown only while its root on chain is ours (the worker gives none otherwise).
-  const address = which === "wallet" ? home.wallet.address : home.vault.address;
-  if (!address) return <section className="screen" />;
-  const copy = async () => {
+  const rows: { which: From; name: string; address: string | null; line: string }[] = [
+    { which: "wallet", name: "Wallet", address: home.wallet.address, line: "Send SOL here from an exchange or another wallet." },
+    {
+      which: "vault",
+      name: "Vault",
+      address: home.vault.address,
+      line: home.vault.address
+        ? "Goes straight into your Vault."
+        : home.vault.state === "closed"
+          ? "Closed. Your next deposit opens a new one."
+          : home.vault.state === "none"
+            ? "Opens with your first deposit."
+            : "In use from another device.",
+    },
+  ];
+  const copy = async (which: From, address: string) => {
     await navigator.clipboard.writeText(address);
-    setCopied(true);
+    setCopied(which);
   };
   return (
     <section className="screen">
       <div className="card receive">
-        <p className="addr-full mono" data-testid="receive-address">
-          {address.match(/.{1,4}/g)!.map((g, i) => (
-            <span key={i}>{g}</span>
-          ))}
-        </p>
-        <button className="btn primary block" onClick={copy}>
-          {copied ? "Copied" : "Copy address"}
-        </button>
-        <p className="note">
-          {which === "wallet"
-            ? `${Network} SOL only. This ordinary account pays the fees for every vault action.`
-            : `${Network} SOL only. The address stays the same; the one-time key inside it changes with every send.`}
-        </p>
+        {rows.map(({ which, name, address, line }) => (
+          <div key={which} className="receive-row" data-testid={`receive-${which}`}>
+            <div className="receive-head">
+              <div>
+                <strong>{name}</strong>
+                {address && <span className="mono sub"> {short(address)}</span>}
+                <p className="sub">{line}</p>
+              </div>
+              {address && (
+                <div className="receive-buttons">
+                  <button className="btn soft small" onClick={() => void copy(which, address)}>
+                    {copied === which ? "Copied" : "Copy"}
+                  </button>
+                  <button className="btn ghost small" aria-expanded={qr === which} onClick={() => setQr(qr === which ? null : which)}>
+                    QR
+                  </button>
+                </div>
+              )}
+            </div>
+            {address && qr === which && (
+              <div className="qr-box">
+                <QrCode text={address} />
+                <p className="addr-full mono" data-testid="receive-address">
+                  {groups(address)}
+                </p>
+              </div>
+            )}
+          </div>
+        ))}
+        <p className="note">{Network} SOL only.</p>
       </div>
     </section>
   );
@@ -860,8 +995,8 @@ function Activity() {
 }
 
 /** Settings: the recovery phrase and the Wallet account's private key, each only after the password (the worker checks it), each with
- *  Copy. The secret lives in this screen's state only: Hide, leaving the screen, or the wallet locking drops it. */
-function Settings({ onLocked }: { onLocked: () => void }) {
+ *  Copy. The secret lives in this screen's state only: Hide, leaving the screen, or the wallet locking drops it. Then the limits. */
+function Settings({ onLocked, onLimits }: { onLocked: () => void; onLimits: () => void }) {
   const [what, setWhat] = useState<"phrase" | "privateKey" | null>(null);
   const [secret, setSecret] = useState<string | null>(null);
   const { busy, error, run, setError } = useAction();
@@ -880,19 +1015,28 @@ function Settings({ onLocked }: { onLocked: () => void }) {
   return (
     <section className="screen">
       {!what && (
-        <div className="card">
-          <h2>Your recovery phrase and private key</h2>
-          <p className="note">
-            The recovery phrase restores this whole wallet. The private key opens its main account in Phantom or any Solana wallet. Anyone
-            who has either can take your money.
-          </p>
-          <button className="btn soft block" onClick={() => setWhat("phrase")}>
-            Show recovery phrase
-          </button>
-          <button className="btn soft block" onClick={() => setWhat("privateKey")}>
-            Show private key
-          </button>
-        </div>
+        <>
+          <div className="card">
+            <h2>Your recovery phrase and private key</h2>
+            <p className="note">
+              The recovery phrase restores this whole wallet. The private key opens its main account in Phantom or any Solana wallet. Anyone
+              who has either can take your money.
+            </p>
+            <button className="btn soft block" onClick={() => setWhat("phrase")}>
+              Show recovery phrase
+            </button>
+            <button className="btn soft block" onClick={() => setWhat("privateKey")}>
+              Show private key
+            </button>
+          </div>
+          <div className="card">
+            <h2>About</h2>
+            <p className="note">What the Vault protects, and a few tips.</p>
+            <button className="btn soft block" onClick={onLimits}>
+              {LIMITS_TITLE}
+            </button>
+          </div>
+        </>
       )}
       {what && !secret && (
         <form className="card" onSubmit={submit}>
@@ -935,43 +1079,29 @@ function Settings({ onLocked }: { onLocked: () => void }) {
   );
 }
 
-function LimitsSheet({ onClose }: { onClose: () => void }) {
-  const [limits, setLimits] = useState<Limits | null>(null);
+/** A sheet over the screen, with Close in reach (Escape and a click outside close it too). */
+function SheetFrame({ title, testid, onClose, children }: { title: string; testid?: string; onClose: () => void; children: ReactNode }) {
   const sheet = useRef<HTMLDivElement>(null);
   useEffect(() => {
     sheet.current?.focus({ preventScroll: true });
-    call<Limits>({ type: "limits" }).then(setLimits, () => setLimits({ immutable: false, program: "" }));
     const esc = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     addEventListener("keydown", esc);
     return () => removeEventListener("keydown", esc);
   }, [onClose]);
   return (
     <div className="sheet-back" onClick={onClose}>
-      <div ref={sheet} tabIndex={-1} className="sheet" role="dialog" aria-modal="true" aria-labelledby="limits-title" onClick={(e) => e.stopPropagation()}>
-        <h2 id="limits-title">What this is</h2>
-        <p className="label-line">{LABEL}</p>
-        {limits?.immutable && (
-          <p className="true" data-testid="true-sentence">
-            {TRUE_SENTENCE}
-            <span className="sub mono">checked on chain: program {short(limits.program)} has no upgrade authority</span>
-          </p>
-        )}
-        {limits && !limits.immutable && (
-          <p className="sub">The protection sentence shows only once the chain confirms our program copy can no longer be changed.</p>
-        )}
-        <h3>Not protected</h3>
-        <ol className="limits">
-          {LIMITS.map((l, i) => (
-            <li key={l}>
-              {l}
-              {i === 2 && limits?.immutable && (
-                <span className="sub" data-testid="limit-3-note">
-                  Not for our own {cluster.name} copy, which this wallet uses: its upgrade key was removed for good (checked on chain above).
-                </span>
-              )}
-            </li>
-          ))}
-        </ol>
+      <div
+        ref={sheet}
+        tabIndex={-1}
+        className="sheet"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="sheet-title"
+        data-testid={testid}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <h2 id="sheet-title">{title}</h2>
+        {children}
         <div className="sheet-foot">
           <button className="btn soft block" onClick={onClose}>
             Close
@@ -979,5 +1109,108 @@ function LimitsSheet({ onClose }: { onClose: () => void }) {
         </div>
       </div>
     </div>
+  );
+}
+
+function LimitsSheet({ onClose }: { onClose: () => void }) {
+  const [limits, setLimits] = useState<Limits | null>(null);
+  useEffect(() => {
+    call<Limits>({ type: "limits" }).then(setLimits, () => setLimits({ immutable: false, program: "" }));
+  }, []);
+  return (
+    <SheetFrame title="What this is" onClose={onClose}>
+      <p className="label-line">{LABEL}</p>
+      {limits?.immutable && (
+        <p className="true" data-testid="true-sentence">
+          {TRUE_SENTENCE}
+          <span className="sub mono">checked on chain: program {short(limits.program)} has no upgrade authority</span>
+        </p>
+      )}
+      {limits && !limits.immutable && (
+        <p className="sub">The protection sentence shows only once the chain confirms our program copy can no longer be changed.</p>
+      )}
+      <h3>{LIMITS_TITLE}</h3>
+      <ol className="limits">
+        {SHOWN_LIMITS.map((l) => (
+          <li key={l}>
+            {l}
+            {l === LIMITS[2] && limits?.immutable && (
+              <span className="sub" data-testid="limit-3-note">
+                Not for our own {cluster.name} copy, which this wallet uses: its upgrade key was removed for good (checked on chain above).
+              </span>
+            )}
+          </li>
+        ))}
+      </ol>
+    </SheetFrame>
+  );
+}
+
+/** The Wallet's Details: its full address and what kind of account it is. */
+function WalletDetails({ home, onClose }: { home: Home; onClose: () => void }) {
+  return (
+    <SheetFrame title="Wallet details" testid="wallet-details" onClose={onClose}>
+      <dl className="facts">
+        <dt>Address</dt>
+        <dd className="addr-full mono" data-testid="wallet-address" data-address={home.wallet.address}>
+          {groups(home.wallet.address)}
+        </dd>
+        <dt>Key</dt>
+        <dd>An ordinary Solana key (Ed25519), from your recovery phrase.</dd>
+        <dt>Fees</dt>
+        <dd>The Wallet pays the network fee of every Vault action.</dd>
+      </dl>
+    </SheetFrame>
+  );
+}
+
+/** The Vault's Details: what stays off the main screens: its address, the one-time keys, the live key's root, and the rent it keeps
+ *  locked. */
+function VaultDetails({ home, onClose }: { home: Home; onClose: () => void }) {
+  const { vault } = home;
+  return (
+    <SheetFrame title="Vault details" testid="vault-details" onClose={onClose}>
+      {vault.state === "open" && (
+        <>
+          <dl className="facts">
+            <dt>Address</dt>
+            <dd className="addr-full mono" data-testid="vault-address" data-address={vault.address}>
+              {groups(vault.address!)}
+            </dd>
+          </dl>
+          <KeyChain key={vault.key} live={vault.key} />
+          <p className="machine" data-testid="vault-key" data-key={vault.key}>
+            key {vault.key} of 2³² · root <Ticker id="root" text={vault.root.slice(0, 8)} />…
+          </p>
+          <p className="note">
+            Each send from the Vault is signed once by one-time key {vault.key}; then key {vault.key + 1} takes over. The address stays the
+            same. While it is open the Vault keeps {exactSol(vault.rent)} SOL of rent locked; Send can move everything above it.
+          </p>
+          {vault.waiting && (
+            <p className="note" data-testid="vault-waiting-details">
+              Key {vault.key} signed a send that has not landed yet{vault.refused ? `, and the chain refused it: ${vault.refused}` : ""}. Only that
+              exact send can ever go out with key {vault.key}.
+            </p>
+          )}
+        </>
+      )}
+      {vault.state === "none" && (
+        <p className="note">
+          Not opened yet. Your first deposit opens it: one-time key 0 signs that once, and {exactSol(vault.rent)} SOL of rent stays locked in it.
+        </p>
+      )}
+      {vault.state === "closed" && (
+        <p className="note" data-testid="vault-closed-details">
+          Closed for good: everything above its rent was sent out, and its address and keys are never used again. Your next deposit opens a
+          new vault (vault {vault.number + 1}) at a new address.
+        </p>
+      )}
+      {vault.state === "elsewhere" && (
+        <p className="note">
+          The vault on chain is at a different key than this device knows, so nothing is signed here. Use this recovery phrase on one device
+          only.
+        </p>
+      )}
+    </SheetFrame>
   );
 }

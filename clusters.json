@@ -18,10 +18,13 @@
     "explorerCluster": "mainnet-beta",
     "label": "Quantum-resistant vault on Solana. Hash-based one-time signatures. Mainnet beta.",
     "depositCapLamports": null,
-    "keyWallet": 1
+    "keyWallet": 1,
+    "program": {
+      "deployTx": "2ArDkGMuJ3C3V8vLK33eHwqAVR7BYGeUnj5T5D5aP15cGHb4q6jQfhKbaLz4NQice6m4RNjYsoy5grxqaWnZt2gv"
+    }
   },
   "program": {
-    "source": "WinterWallet 672fc678 (MIT) + the program audit fixes (a)-(d), F-04, F-05 and F-06, proof/PROGRAM-AUDIT.md",
+    "source": "WinterWallet 672fc678 (MIT) plus our fixes (a)-(d), F-04, F-05 and F-06; see core/PROGRAM.md",
     "soSha256": "d915abb56f56ea89142132e93d66a9c96c48367f5638b342f34a015a90a55cfa",
     "soLen": 22848
   }

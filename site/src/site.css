@@ -8,9 +8,12 @@
    - Hero: a big rounded card (32 px) with a soft violet-to-lavender gradient, our stickers (the cat tile, a key, a shield,
      4-point sparkles), the headline with the cat inline, the lilac download and a white "See how it works", and the
      popups fanned along its bottom edge. Then white cards.
-   - Motion follows what the visitor does (press, download, copy, hover lift, the ghost cat, the live dot), plus a soft
-     scroll reveal (fade + 16 px rise), stickers that bob twice as the page opens (under 5 s, WCAG 2.2.2) and drift
-     with scroll, and popups that rise out of the hero's edge and fan out as it opens (under 1.5 s).
+   - Motion follows what the visitor does (press, download, copy, hover lift, the ghost cat, the live dot, the main
+     buttons leaning toward a mouse, an underline under a hovered top bar link), plus a soft scroll reveal (fade + 16 px
+     rise, cards one after another), stickers that bob twice as the page opens (under 5 s, WCAG 2.2.2) and drift with
+     scroll, popups that rise out of the hero's edge and fan out as it opens (under 1.5 s), one sheen across the hero
+     card as it opens (2 s), the How it works steps lighting up in turn and the shield in "What it protects" drawing
+     itself as they come into view. No libraries: CSS, and a little script that sets classes and custom properties.
      prefers-reduced-motion: nothing moves; every end state shows at once.
    The cat is white, so it always sits on its dark tile (src/tile.ts), never on white or lavender.
    Contrast (WCAG 2.x): --ink on the page 10.6, on white 11.8, on the lilac 5.9 (hover 5.2), on the hero's most violet
@@ -68,7 +71,7 @@ strong { color: var(--ink); font-weight: 700; }
 
 a { color: var(--accent); text-decoration-color: rgb(91 63 224 / 0.45); text-underline-offset: 3px; text-decoration-thickness: 1px; transition: text-decoration-thickness var(--dur-fast) var(--ease-human); }
 a:hover { text-decoration-thickness: 2px; }
-:is(a, button):focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: var(--radius-sm); }
+:is(a, button, summary):focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: var(--radius-sm); }
 
 .skip {
   position: absolute; left: var(--space-4); top: calc(-1 * var(--space-8)); z-index: 20;
@@ -92,10 +95,16 @@ a:hover { text-decoration-thickness: 2px; }
   border-radius: var(--radius-full); background: var(--surface); box-shadow: var(--soft);
 }
 .top nav a {
-  padding: 10px 18px; border-radius: var(--radius-full); color: var(--ink); text-decoration: none; font-size: 0.9375rem; font-weight: 600;
-  transition: background-color var(--dur-fast) var(--ease-human);
+  position: relative; padding: 10px 18px; border-radius: var(--radius-full); color: var(--ink); text-decoration: none; font-size: 0.9375rem; font-weight: 600;
 }
-.top nav a:hover { background: var(--wash); }
+/* A hovered link's underline slides in from its left, in our violet, and slides out to its right when the pointer leaves. */
+.top nav a::after {
+  content: ""; position: absolute; left: 18px; right: 18px; bottom: 6px; height: 2px; border-radius: 1px;
+  background: var(--accent); transform: scaleX(0); transform-origin: right center;
+  transition: transform 300ms var(--ease-human);
+}
+@media (hover: hover) { .top nav a:hover::after { transform: scaleX(1); transform-origin: left center; } }
+.top nav a:focus-visible::after { transform: scaleX(1); transform-origin: left center; }
 .top nav a:focus-visible { border-radius: var(--radius-full); outline-offset: -2px; }
 @media (min-width: 940px) { .top nav { display: flex; } }
 
@@ -117,6 +126,15 @@ a:hover { text-decoration-thickness: 2px; }
 }
 @media (min-width: 900px) { .hero { padding: 88px var(--space-8) 0; } }
 .hero > :not(.stickers) { position: relative; z-index: 1; }
+/* The sheen: one soft band of light sweeps across the card once as the page opens (0.4 s in, 1.6 s long), behind the
+   stickers and the words; at rest it waits past the card's right edge, which clips it. */
+.hero::before {
+  content: ""; position: absolute; inset: 0; z-index: 0; pointer-events: none;
+  background: linear-gradient(105deg, transparent 30%, rgb(255 255 255 / 0.22) 42%, rgb(255 255 255 / 0.42) 50%, rgb(255 255 255 / 0.22) 58%, transparent 70%);
+  transform: translateX(100%);
+  animation: sheen 1.6s var(--float) 0.4s both;
+}
+@keyframes sheen { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
 .pill {
   display: inline-flex; align-items: center; gap: var(--space-2); margin: 0;
   padding: 6px 14px 6px 12px; border-radius: var(--radius-full); background: var(--surface);
@@ -184,8 +202,10 @@ a:hover { text-decoration-thickness: 2px; }
   min-height: 48px; padding: 0 var(--space-5); border: 1px solid transparent; border-radius: var(--radius-full);
   font: 700 var(--text-md) / 1 var(--font); color: var(--ink); text-decoration: none; cursor: pointer; user-select: none;
   -webkit-tap-highlight-color: transparent;
-  transition: transform 360ms var(--ease-spring), box-shadow 360ms var(--ease-human), background-color var(--dur-fast) var(--ease-human);
+  transition: transform 360ms var(--ease-spring), box-shadow 360ms var(--ease-human), background-color var(--dur-fast) var(--ease-human), translate 300ms var(--ease-human);
 }
+/* Magnetic: with a mouse, the main buttons lean toward it, up to 4 px (the page's script sets --mx and --my). */
+.magnet { translate: var(--mx, 0px) var(--my, 0px); }
 .btn.lilac, .btn.primary { background: var(--lilac); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.5), 0 8px 20px -10px rgb(91 63 224 / 0.55); }
 .nav-dl { min-height: 52px; padding: 0 26px; font-size: 0.9375rem; }
 /* The download's words are one run of inline text after the icon, "Get the extension (network)", so on a very narrow
@@ -256,7 +276,7 @@ a:hover { text-decoration-thickness: 2px; }
 .copy:focus-visible { border-radius: var(--radius-full); }
 
 /* Sections: lots of air, centred headlines, white rounded cards. */
-.section { padding-block: clamp(64px, 9vw, 120px) 0; scroll-margin-top: 84px; }
+.section { padding-block: clamp(64px, 10vw, 120px) 0; scroll-margin-top: 84px; } /* 64 px on a phone, 96-120 px on a desktop */
 h2 { margin: 0 0 var(--space-4); font-size: clamp(2.25rem, 4vw + 0.75rem, 4rem); letter-spacing: -0.035em; text-align: center; text-wrap: balance; }
 .intro { margin: 0 auto var(--space-7); max-width: 40rem; color: var(--fg); text-align: center; font-size: 1.125rem; }
 .card { background: var(--surface); border-radius: var(--round); padding: var(--space-5); box-shadow: var(--card-shadow); }
@@ -292,24 +312,34 @@ h2 { margin: 0 0 var(--space-4); font-size: clamp(2.25rem, 4vw + 0.75rem, 4rem);
 }
 @keyframes fan-in { from { transform: translate(0, 45%) rotate(0deg); opacity: 0; } 35% { opacity: 1; } }
 
-/* Scroll reveal (the page's script): a part below the screen waits faded and 16 px low, then fades and rises in. The
-   popups wait stacked, and fan out as they come in. */
-[data-reveal] { transition: opacity 700ms var(--ease-human), transform 700ms var(--ease-human); }
+/* Scroll reveal (the page's script): a part below the screen waits faded and 16 px low, then fades and rises in. Parts
+   that come in together come in one after another, 70 ms apart (--k, set by the script: 0 for the first in its list).
+   The popups wait stacked, and fan out as they come in. */
+[data-reveal] { transition: opacity 700ms var(--ease-human), transform 700ms var(--ease-human); transition-delay: calc(var(--k, 0) * 70ms); }
 .reveal-wait:not(.fan) { opacity: 0; transform: translateY(16px); }
 .fan.reveal-wait .pop { --x: 0; --y: 56px; --r: 0deg; opacity: 0; }
-.reveal-wait, .reveal-wait .pop { transition: none !important; } /* the wait starts at once; only the reveal moves */
+/* The wait starts at once; only the reveal moves. */
+.reveal-wait, .reveal-wait :is(.pop, .tile, .shield path) { transition: none !important; }
 
 /* How it works and install: white rounded cards */
 .cards { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-4); }
 @media (min-width: 860px) { .cards.three { grid-template-columns: repeat(3, 1fr); gap: var(--space-5); } }
 @media (min-width: 700px) { .cards.four { grid-template-columns: repeat(2, 1fr); } }
 @media (min-width: 1100px) { .cards.four { grid-template-columns: repeat(4, 1fr); } }
-.cards .card { transition: opacity 700ms var(--ease-human), transform 700ms var(--ease-human), translate 360ms var(--ease-spring), box-shadow 360ms var(--ease-human); }
+.cards .card {
+  transition: opacity 700ms var(--ease-human), transform 700ms var(--ease-human), translate 360ms var(--ease-spring), box-shadow 360ms var(--ease-human);
+  transition-delay: calc(var(--k, 0) * 70ms), calc(var(--k, 0) * 70ms), 0ms, 0ms;
+}
 @media (hover: hover) { .cards .card:hover { translate: 0 -4px; box-shadow: 0 1px 2px rgb(60 49 91 / 0.04), 0 28px 48px -28px rgb(60 49 91 / 0.45); } }
+/* The How it works steps' tiles: lit, white on our violet (6.5:1). Below the screen at the first scroll they wait unlit
+   (the soft tint, violet icon); as their cards come in they light up in turn, 320 ms apart. */
 .cards .tile {
   display: grid; place-items: center; width: 52px; height: 52px; border-radius: 18px;
-  background: var(--wash); color: var(--accent);
+  background: var(--accent); color: var(--white); box-shadow: 0 10px 22px -10px rgb(91 63 224 / 0.7);
+  transition: background-color 450ms var(--ease-human), color 450ms var(--ease-human), box-shadow 450ms var(--ease-human), scale 520ms var(--ease-spring);
+  transition-delay: calc(260ms + var(--k, 0) * 320ms);
 }
+.reveal-wait .tile { background: var(--wash); color: var(--accent); box-shadow: none; scale: 0.9; }
 .cards .tile .ic { width: 24px; height: 24px; }
 .cards h3 { margin: var(--space-5) 0 var(--space-2); font-size: 1.5rem; letter-spacing: -0.02em; }
 .cards p { margin: 0; color: var(--fg); }
@@ -353,8 +383,37 @@ h2 { margin: 0 0 var(--space-4); font-size: clamp(2.25rem, 4vw + 0.75rem, 4rem);
 .again .turn { width: 16px; height: 16px; }
 .live[data-state="loading"] .again .turn { animation: turn 0.9s linear infinite; }
 
-#live h3 { margin: var(--space-7) 0 var(--space-3); font-size: 1.5rem; letter-spacing: -0.02em; }
-.protects { margin: 0; padding: var(--space-4) var(--space-5); border-radius: var(--round); background: var(--surface); font-size: 1.125rem; color: var(--ink); box-shadow: var(--card-shadow); }
+/* What it protects: a card of its own under the live panel, with the page's section spacing above it; its shield (a
+   lock inside) draws itself stroke by stroke as the card comes into view (pathLength 1: a dash of 1 shows a whole stroke,
+   an offset of 1 hides it), and is drawn at once otherwise. */
+#protects .wrap { max-width: 880px; }
+.protect { display: grid; gap: var(--space-5); justify-items: start; padding: var(--space-6) var(--space-5); }
+@media (min-width: 760px) { .protect { grid-template-columns: auto 1fr; align-items: center; gap: var(--space-6); padding: var(--space-7); } }
+.protect h2 { margin: 0 0 var(--space-3); font-size: clamp(1.75rem, 1.2vw + 1.3rem, 2.5rem); letter-spacing: -0.03em; text-align: left; }
+.protects { margin: 0; max-width: 36rem; color: var(--ink); font-size: clamp(1.125rem, 0.4vw + 1rem, 1.3125rem); font-weight: 600; line-height: 1.5; text-wrap: pretty; }
+.protect .checked { margin: var(--space-3) 0 0; color: var(--fg); font-size: var(--text-sm); }
+.shield-tile { display: grid; place-items: center; width: 96px; height: 96px; border-radius: 30px; background: var(--wash); color: var(--accent); }
+.shield { width: 60px; height: 60px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; overflow: visible; }
+.shield path { stroke-dasharray: 1 2; stroke-dashoffset: 0; transition: stroke-dashoffset 1000ms var(--ease-human) 250ms; }
+.shield path:nth-child(2), .shield path:nth-child(3) { transition-duration: 600ms; transition-delay: 850ms; }
+.shield path:nth-child(4) { transition-duration: 300ms; transition-delay: 1300ms; }
+.reveal-wait .shield path { stroke-dashoffset: 1; }
+
+/* Verify with your AI (mainnet): the labelled copy button, the two links that open an AI assistant, the prompt itself
+   behind "Read the prompt" (wrapped, never a sideways scroll), and the two files. */
+.verify { display: grid; gap: var(--space-5); }
+.verify-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+.copy.wide { height: 48px; padding: 0 22px 0 18px; gap: 8px; font-size: 0.9375rem; }
+.copy.wide .ic { width: 18px; height: 18px; }
+.verify .btn.quiet { min-height: 48px; gap: 6px; font-size: 0.9375rem; }
+.verify .btn.quiet .ic { width: 16px; height: 16px; }
+.verify details { padding-top: var(--space-4); border-top: 1px solid var(--line); }
+.verify summary { width: fit-content; color: var(--ink); font-weight: 700; cursor: pointer; }
+.verify pre {
+  margin: var(--space-3) 0 0; padding: var(--space-4); border-radius: 16px; background: var(--wash); color: var(--ink);
+  font: 500 0.8125rem / 1.6 var(--font); white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.verify .files { margin: 0; font-size: var(--text-sm); color: var(--fg); }
 
 /* Beta note and the limits */
 .beta { margin-bottom: var(--space-8); background: linear-gradient(160deg, #E4DDFF, var(--surface) 70%); }
@@ -369,6 +428,15 @@ h2 { margin: 0 0 var(--space-4); font-size: clamp(2.25rem, 4vw + 0.75rem, 4rem);
 }
 .limits li > span { padding-top: 3px; }
 .limits .note { display: block; margin-top: var(--space-1); font-size: var(--text-sm); color: var(--fg); }
+
+/* A page of plain text (/privacy): one heading, then a white card of short sections. */
+.doc h1 { margin: 0 0 var(--space-4); font-size: clamp(2.5rem, 4vw + 1rem, 4rem); letter-spacing: -0.035em; text-align: center; }
+.doc .card { max-width: 46rem; margin-inline: auto; }
+.doc h2 { margin: var(--space-6) 0 var(--space-2); font-size: 1.375rem; letter-spacing: -0.02em; text-align: left; }
+.doc h2:first-child { margin-top: 0; }
+.doc .card p { margin: 0 0 var(--space-3); }
+.doc .updated { margin-bottom: 0; font-size: var(--text-sm); }
+.doc .back { margin: var(--space-5) 0 0; text-align: center; }
 
 /* Footer */
 .foot { margin-top: clamp(64px, 9vw, 120px); color: #6B6388; font-size: 12px; line-height: 1.5; font-weight: 400; } /* a real footer, very small, muted, low emphasis; #6B6388 on the page is 5.0:1 (AA) */
@@ -390,5 +458,5 @@ h2 { margin: 0 0 var(--space-4); font-size: clamp(2.25rem, 4vw + 0.75rem, 4rem);
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   *, *::before, *::after { animation: none !important; transition: none !important; }
-  .mark svg g[mask] > path, .stk { translate: none; }
+  .mark svg g[mask] > path, .stk, .magnet { translate: none; }
 }

@@ -5,8 +5,8 @@
 #   scripts/deploy-mainnet.sh              DRY RUN (the default): read only, sends nothing. Exit 0 only if every check passes.
 #   scripts/deploy-mainnet.sh --practice   the same --go path end to end on a fresh local solana-test-validator
 #                                          (127.0.0.1:18999), temporary keys in a scratch folder, $0
-#   QW_OWNER_SAID='audit clear, deploy' scripts/deploy-mainnet.sh --go
-#                                          the real deploy. Only with that phrase set, as the deployer's own go-ahead.
+#   QW_DEPLOY_CONFIRM='deploy mainnet' scripts/deploy-mainnet.sh --go
+#                                          the real deploy. Only with exactly that phrase set, as the deployer's own go-ahead.
 #
 # QW_MAINNET_KEYS_DIR: the folder, outside the repo, with deployer.json and program.json; raw logs go to its logs/.
 # QW_PROOF_DIR: where the copy of each run's log (any recovery phrase removed) goes; default: the repo's git-ignored proof/.
@@ -264,7 +264,7 @@ main() {
     if ((FAILED == 0)); then say "DRY RUN PASSED ($MODE): every check passes; nothing was sent."; else say "DRY RUN REFUSED ($MODE): $FAILED check(s) failed; nothing was sent."; exit 1; fi
     ;;
   --go)
-    [[ ${QW_OWNER_SAID:-} == "audit clear, deploy" ]] || stop "--go needs the go-ahead phrase: QW_OWNER_SAID='audit clear, deploy'"
+    [[ ${QW_DEPLOY_CONFIRM:-} == "deploy mainnet" ]] || stop "--go needs the go-ahead phrase: QW_DEPLOY_CONFIRM='deploy mainnet'"
     [[ -n $KEYS_DIR ]] || stop "--go needs QW_MAINNET_KEYS_DIR: the folder with deployer.json and program.json"
     logged_go "$PROOF_DIR/$(date -u +%Y-%m-%d)-mainnet-deploy.txt"
     ;;

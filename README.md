@@ -12,6 +12,8 @@ The vault is an account of the 2048bit program: our copy of [WinterWallet](https
 (MIT, commit 672fc678) with a few security fixes (`core/PROGRAM.md`). "2048bit" is a name, not a strength: the strength
 is about 88 bits against a quantum attacker (see the limits below).
 
+Source: https://github.com/quanto-wallet/quanto
+
 ## The program
 
 | Network | Program id | Upgrade authority |
@@ -31,6 +33,24 @@ head -c 22848 onchain.so | sha256sum
 ```
 
 For devnet use `-u https://api.devnet.solana.com` and the devnet id.
+
+## Rebuild the program and compare it with mainnet
+
+One command, on any machine with Docker and git:
+
+```sh
+git clone https://github.com/quanto-wallet/quanto && cd quanto && scripts/verify-build.sh
+```
+
+It rebuilds the program from this source (`vendor/winterwallet`) in a pinned Docker build (cargo-build-sbf 4.5.0,
+platform-tools v1.57, `scripts/verify-build.Dockerfile`), reads the deployed program from mainnet (read only), and prints
+the three sha256s side by side: the rebuilt program's, `clusters.json`'s and mainnet's. It ends with `SAME` and exits 0
+only if all three are `d915abb5...`, 22,848 bytes. GitHub runs it on every push (`.github/workflows/verify-build.yml`).
+
+- **What it proves**: the immutable program at `BKrqz732...` is exactly this source compiled, so reading the source is
+  reading what runs. `docs/CHANGES-FROM-UPSTREAM.md` lists every change from upstream WinterWallet, each with its reason.
+- **What it does not prove**: that the program is correct or safe, or anything about the extension or the website. It
+  trusts the compiler and the other build tools, like any build. `docs/REPRODUCIBLE-BUILD.md` says more.
 
 ## Build it and check the hashes
 
@@ -67,7 +87,8 @@ scripts/check-build.sh          # rebuilds the program from a clean copy: sha256
 | `QW_DEVNET_FEE_PAYER` | path to a devnet keypair file that pays the fees of the core proof and the extension's `--devnet` run; read by path, never printed |
 | `QW_MAINNET_KEYS_DIR` | for `scripts/deploy-mainnet.sh` only: the folder, outside the repository, with `deployer.json` and `program.json` (raw logs go to its `logs/`) |
 | `QW_PROOF_DIR` | where the test runners write their logs; default `proof/` in the repository, which git ignores |
-| `QW_RPC`, `QW_CU_PRICE` | for `scripts/deploy-mainnet.sh` only: an RPC to use instead of `clusters.json`'s (it must answer with mainnet's genesis hash), and the compute-unit price of the deploy's transactions. The script's header names its go-ahead variable for `--go` |
+| `QW_RPC`, `QW_CU_PRICE` | for `scripts/deploy-mainnet.sh` only: an RPC to use instead of `clusters.json`'s (it must answer with mainnet's genesis hash), and the compute-unit price of the deploy's transactions |
+| `QW_DEPLOY_CONFIRM` | for `scripts/deploy-mainnet.sh --go` only: the go-ahead, exactly `deploy mainnet`; without it `--go` stops before anything is read or sent |
 
 ## Tests
 
@@ -83,14 +104,14 @@ scripts/check-build.sh          # rebuilds the program from a clean copy: sha256
 - `cd program-tests && cargo test`: the program's exploit tests in LiteSVM, each asserting the exploit is refused.
 - `cd site && npm ci && npm test`: both website builds (devnet and mainnet beta) and their Playwright tests.
 
-## What it does not protect
+## Good to know
 
 Mainnet beta. Read these before you put real SOL in it.
 
-1. The fee-paying account is an ordinary Solana account. Only the small fee balance is at risk, not the vault.
-2. Money sent out of the vault to a normal address is under ordinary keys again the moment it lands.
+1. Keep only a small fee balance in the Wallet account; the vault's protection does not depend on it. The Wallet is an ordinary Solana account that pays the fees, so only that balance is at risk, not the vault.
+2. Keep your savings in the vault. Money sent out of it to a normal address is under ordinary keys again the moment it lands.
 3. Strength is about 88 bits against a quantum attacker (176-bit digest, chosen to fit a transaction). Not a NIST-standard scheme.
-4. Each key signs once. Signing two different things with one key can lose the funds. The wallet enforces this; never use the same seed words on two devices at once.
+4. Use your seed words on one device at a time. Each key signs once and the wallet enforces this, but two devices at once could sign two different things with one key, which can lose the funds.
 
 ## Repository
 
@@ -102,11 +123,11 @@ Mainnet beta. Read these before you put real SOL in it.
 | `site/` | the website (Astro), one static page per network |
 | `vendor/winterwallet/` | the program, its SDK and its tests (`PINNED.txt` says what changed) |
 | `program-tests/` | LiteSVM tests of the compiled program |
-| `scripts/` | `check-build.sh` (program rebuild check), `deploy-mainnet.sh` (the deploy, done once) |
+| `scripts/` | `verify-build.sh` (the program rebuilt in Docker and compared with mainnet), `check-build.sh` (the same rebuild with locally installed Solana tools), `deploy-mainnet.sh` (the deploy, done once) |
 | `design/`, `brand/` | design tokens, icons and the logo |
 
-`DECISION.md` (what we built on and why), `DESIGN.md` (the look) and `core/PROGRAM.md` (the program's changes and
-deploys) say more.
+`DECISION.md` (what we built on and why), `DESIGN.md` (the look), `core/PROGRAM.md` (the program's changes and
+deploys) and `docs/CHANGES-FROM-UPSTREAM.md` (every line changed from upstream WinterWallet, with its reason) say more.
 
 ## Licence
 

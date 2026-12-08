@@ -121,8 +121,33 @@ ul {
   font-weight: var(--weight-strong);
   letter-spacing: 0.01em;
 }
-.net {
+/* The header's right end: the network pill (home only) and the Lock icon (any unlocked screen). */
+.bar-end {
   margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.icon-btn {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  margin-right: -6px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--on-slate);
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-human), transform var(--dur-fast) var(--ease-human);
+}
+.icon-btn:hover {
+  background: rgb(255 255 255 / 0.08);
+}
+.icon-btn:active {
+  transform: scale(0.9);
+}
+.net {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -384,7 +409,7 @@ ul {
   text-underline-offset: 2px;
   cursor: pointer;
 }
-:is(.btn, .link, .back, .tabs button, input, textarea):focus-visible {
+:is(.btn, .link, .back, .icon-btn, .action, .max, .tabs button, input, textarea, summary):focus-visible {
   outline: none;
   box-shadow: var(--focus-ring);
 }
@@ -561,7 +586,7 @@ button.warn {
 /* Bottom tabs, on the slate end */
 .tabs {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(3, 1fr);
   align-items: center;
   padding: 0 var(--space-2);
 }
@@ -674,4 +699,238 @@ button.warn {
 .limits li::marker {
   font-family: var(--font-mono);
   color: var(--violet);
+}
+
+/* Small buttons (rows of Receive, the first-run hint) */
+.btn.small {
+  min-height: 30px;
+  padding: 0 var(--space-3);
+  font-size: var(--text-xs);
+}
+
+/* Home: the first step, the total with one row of actions, then a row each for the Wallet and the Vault */
+.screen.home {
+  gap: var(--space-2);
+}
+.first-run {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: 8px 8px 8px 12px;
+  border-radius: var(--radius-md);
+  background: var(--violet-mist);
+  font-weight: var(--weight-medium);
+  animation: pop var(--dur-base) var(--ease-spring) both;
+}
+.card.total {
+  align-items: center;
+  gap: var(--space-2);
+  text-align: center;
+}
+.card.total .amount {
+  font-size: var(--text-2xl);
+}
+.actions {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--space-2);
+  width: 100%;
+  margin-top: var(--space-1);
+}
+.action {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 0 6px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--ink);
+  font: var(--weight-medium) var(--text-xs) / 1 var(--font-sans);
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-human), transform var(--dur-fast) var(--ease-human);
+}
+.action:hover {
+  background: rgb(91 63 224 / 0.06);
+}
+.action:active {
+  transform: scale(0.95);
+}
+.action-icon {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-full);
+  background: var(--violet-mist);
+  color: var(--violet);
+}
+.action.primary .action-icon {
+  background: var(--violet);
+  color: var(--on-violet);
+  box-shadow: 0 6px 16px -8px rgb(91 63 224 / 0.8);
+}
+.card.account {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-3) var(--space-4);
+}
+.account-name h2 {
+  font-size: var(--text-md);
+}
+.account-end {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  margin-left: auto; /* on the right even when it wraps under the name */
+  text-align: right;
+}
+.account-end .amount {
+  font-size: var(--text-lg);
+}
+.account-end .link {
+  align-self: flex-end;
+  padding-right: 0;
+}
+.card.account > .warn,
+.card.account > .note {
+  flex-basis: 100%;
+}
+
+/* Amount fields: what is available beside the label, and Max inside the field */
+.field-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  color: var(--ink-soft);
+  font-size: var(--text-xs);
+}
+.field-head label {
+  font-weight: var(--weight-medium);
+}
+.with-max {
+  position: relative;
+}
+.with-max input {
+  padding-right: 64px;
+}
+.max {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  transform: translateY(-50%);
+  min-height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: var(--violet-mist);
+  color: var(--ink);
+  font: var(--weight-medium) var(--text-xs) / 1 var(--font-sans);
+  cursor: pointer;
+}
+.max:hover:not(:disabled) {
+  background: #cbc2f4;
+}
+.max:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* Send's From switch: Wallet | Vault */
+.switch {
+  display: grid;
+  grid-template-columns: auto 1fr 1fr;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-size: var(--text-xs);
+}
+.switch legend {
+  float: left;
+  padding: 0 var(--space-2) 0 0;
+  color: var(--ink-soft);
+  font-weight: var(--weight-medium);
+}
+.switch label {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 34px;
+  border-radius: var(--radius-full);
+  background: var(--violet-mist);
+  color: var(--ink);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-human), color var(--dur-fast) var(--ease-human);
+}
+.switch label.on {
+  background: var(--violet);
+  color: var(--on-violet);
+}
+.switch label:has(input:disabled) {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.switch label:has(input:focus-visible) {
+  box-shadow: var(--focus-ring);
+}
+.switch input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Receive: a row each, Copy and QR */
+.receive-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-bottom: var(--space-3);
+  border-bottom: 1px solid rgb(30 36 51 / 0.08);
+}
+.receive-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.receive-buttons {
+  display: flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.qr-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  animation: pop var(--dur-base) var(--ease-spring) both;
+}
+canvas.qr {
+  width: 168px;
+  height: 168px;
+  border-radius: var(--radius-sm);
+  image-rendering: pixelated;
+}
+.qr-box .addr-full {
+  font-size: var(--text-sm);
+}
+
+/* The review's Details: which key signs */
+details.more summary {
+  color: var(--violet);
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+details.more .facts {
+  margin-top: var(--space-2);
 }

@@ -33,6 +33,8 @@ export const BACKUP_DUE = "qwallet:backupDue";
 /** Only a mark this version set: a wallet made before it (v0.1.1) or restored has none, and gets no reminder. */
 const backupDue = async () => (await extensionStorage.get(BACKUP_DUE)) === true;
 const FEE_ROOM = 50_000; // lamports the Wallet keeps for fees (a transaction here costs 5,000)
+/** Solana's base fee for one signature, with no priority fee: a Wallet send, and each vault transaction the Wallet pays for. */
+const SIGNATURE_FEE = 5_000;
 
 /** The core's Storage on chrome.storage.local: get() gives null for a missing key; set() resolves once stored. */
 export const extensionStorage: Storage = {
@@ -145,6 +147,25 @@ function address(s: string): PublicKey {
   }
 }
 
+/** The rent-exempt minimums: the vault account's, and the Wallet's (a plain account, no data). Fixed for a network, so read once. */
+let rentsRead: Promise<{ vault: number; wallet: number }> | null = null;
+function rents(connection: Connection) {
+  return (rentsRead ??= Promise.all([
+    connection.getMinimumBalanceForRentExemption(WALLET_ACCOUNT_LEN),
+    connection.getMinimumBalanceForRentExemption(0),
+  ]).then(
+    ([vault, wallet]) => ({ vault, wallet }),
+    (e) => {
+      rentsRead = null;
+      throw e;
+    },
+  ));
+}
+
+/** What the Wallet keeps once a vault is open, so the vault can still pay for its own sends: its rent-exempt minimum (the network
+ *  refuses a transfer or a fee that leaves a plain account with less, unless it leaves nothing) and FEE_ROOM for the fees. */
+const feeReserve = (walletRent: number) => walletRent + FEE_ROOM;
+
 async function feeCheck(lamports: number) {
   if (lamports < FEE_ROOM) throw new Error(`The Wallet pays the fee and needs at least ${exactSol(FEE_ROOM)} SOL`);
 }
@@ -156,11 +177,11 @@ async function status(): Promise<Status> {
 
 async function home(): Promise<Home> {
   const { connection, payer, vault } = await wallet();
-  const [walletLamports, onchain, keys, rent, closed] = await Promise.all([
+  const [walletLamports, onchain, keys, { vault: rent, wallet: walletRent }, closed] = await Promise.all([
     connection.getBalance(payer.publicKey),
     vault.onchain(),
     vault.keys(),
-    connection.getMinimumBalanceForRentExemption(WALLET_ACCOUNT_LEN),
+    rents(connection),
     vault.isClosed(),
   ]);
   // A signed send that has not landed leaves the chain at its key; the core sends it first on the next vault action.
@@ -168,15 +189,26 @@ async function home(): Promise<Home> {
   const live = waiting ? keys.pending!.position : keys.next;
   // The address is shown only while the root on chain is the one our signer expects for the live key.
   const state: Home["vault"]["state"] = onchain ? (sameBytes(onchain.root, vault.rootOf(live)) ? "open" : "elsewhere") : closed ? "closed" : "none";
+  // A waiting withdraw goes out first, so it is not the vault's to send again (the review counts it the same way).
+  const first = waiting && keys.pending!.spend.kind === "withdraw" ? Number(keys.pending!.spend.lamports) : 0;
+  // Max: a Wallet send keeps the fee reserve while a vault is open, and otherwise may empty the Wallet; a deposit always keeps the
+  // reserve (it opens a vault if there is none), and a deposit that opens one also pays the vault account's rent (as deposit() checks).
+  const opening = state === "none" || state === "closed";
+  const reserve = feeReserve(walletRent);
   return {
     backupDue: await backupDue(),
-    wallet: { address: payer.publicKey.toBase58(), lamports: walletLamports },
+    wallet: {
+      address: payer.publicKey.toBase58(),
+      lamports: walletLamports,
+      maxSend: Math.max(0, walletLamports - SIGNATURE_FEE - (state === "open" ? reserve : 0)),
+      maxDeposit: Math.max(0, walletLamports - reserve - (opening ? rent : 0)),
+    },
     vault: {
       state,
       number: vault.number,
       address: state === "open" ? vault.address.toBase58() : null,
       lamports: onchain?.lamports ?? 0,
-      sendable: onchain ? Math.max(0, onchain.lamports - rent) : 0,
+      sendable: onchain ? Math.max(0, onchain.lamports - rent - first) : 0,
       rent,
       key: live,
       waiting,
@@ -198,9 +230,10 @@ async function deposit(lamports: bigint) {
   }
   const onchain = await vault.onchain();
   const opening = !onchain;
-  const rent = opening ? await connection.getMinimumBalanceForRentExemption(WALLET_ACCOUNT_LEN) : 0;
-  // No cap on what the vault holds.
-  const need = lamports + BigInt(rent + FEE_ROOM);
+  const { vault: vaultRent, wallet: walletRent } = await rents(connection);
+  const rent = opening ? vaultRent : 0;
+  // No cap on what the vault holds. The Wallet keeps the fee reserve, so the vault can pay for its own sends (home's maxDeposit).
+  const need = lamports + BigInt(rent + feeReserve(walletRent));
   const balance = await connection.getBalance(payer.publicKey);
   if (BigInt(balance) < need) throw new Error(`The Wallet has ${exactSol(balance)} SOL; this needs ${exactSol(need)} SOL with fees`);
   if (opening) await label(await vault.create(), "Vault opened · key 0 signed once");

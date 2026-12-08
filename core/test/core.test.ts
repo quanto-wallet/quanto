@@ -456,7 +456,7 @@ describe("the history scan stops only at this vault's own Initialize, the vault 
   });
 });
 
-// The real devnet RED (the core proof at 34e101d): the public devnet RPC answered the
+// The real devnet RED (an earlier run of the core proof on real devnet): the public devnet RPC answered the
 // restore's history reads with 429 Too Many Requests, and the restore refused. Refusing was safe, but a restore must not fail on an
 // ordinary rate limit. TOO_MANY is that answer exactly as web3.js 1.98.4 reported it there; NO_ANSWER is how Chrome (the extension's
 // browser) reports a fetch that got no answer at all.

@@ -23,7 +23,10 @@ export default defineConfig({
   zip: { artifactTemplate: `{{name}}${mainnet ? "-mainnet" : ""}-{{version}}-{{browser}}.zip` },
   manifest: {
     name: practice ? `${NAME} PRACTICE (local validator${mainnet ? ", mainnet rules" : ""})` : mainnet ? `${NAME} (mainnet beta)` : NAME,
+    // The network's label: at most 132 characters, the Chrome Web Store's limit (test/cluster.test.ts).
     description: cluster.label,
+    // 109: the first Chrome with the offscreen API, which the clipboard clear needs (lib/clipboard.ts).
+    minimum_chrome_version: "109",
     // alarms + offscreen + clipboardWrite: a copied recovery phrase or private key is cleared 60 s later (lib/clipboard.ts).
     permissions: ["storage", "alarms", "offscreen", "clipboardWrite"],
     icons,

@@ -28,6 +28,6 @@ serde_json = "1"
 # Speak the RETIRED program's messages (before the audit fixes): only for the RED run against the old .so,
 # with path deps pointing at the old vendored source. Never on by default.
 old-protocol = []
-# Speak the (a)-(e) program's messages (commit 6cf668b: no account flags): only for the F-05/F-06 RED run
-# against that build, with path deps pointing at that commit's vendored source. Never on by default.
+# Speak the (a)-(e) program's messages (before F-05: no account flags): only for the F-05/F-06 RED run
+# against that build, with path deps pointing at that version's vendored source (not in this repository). Never on by default.
 ae-protocol = []

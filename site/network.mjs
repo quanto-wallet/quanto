@@ -2,6 +2,7 @@
 // SITE_NETWORK=mainnet builds the mainnet beta site into dist-mainnet/; unset (or devnet) builds the devnet site into dist/.
 // SITE_MAINNET_RPC (https) replaces mainnet's RPC: the public mainnet RPC refuses requests from browsers (403).
 import { readFileSync } from 'node:fs';
+import { programDataAddress } from './programdata.mjs';
 
 const clusters = JSON.parse(readFileSync(new URL('../clusters.json', import.meta.url), 'utf8'));
 const name = process.env.SITE_NETWORK || 'devnet';
@@ -19,6 +20,10 @@ export const NETWORK = {
   rpcOrigin: new URL(rpc).origin,
   genesisHash: net.genesisHash,
   programId: net.programId,
+  // The program's ProgramData account (derived from the program id; the tests compare it with the chain) and, on
+  // mainnet, the transaction that deployed it (clusters.json mainnet.program.deployTx).
+  programData: programDataAddress(net.programId),
+  deployTx: net.program?.deployTx ?? null,
   explorerCluster: net.explorerCluster,
   label: net.label,
   // The pinned build of the program; null until it is built (then no deployed copy can match it).

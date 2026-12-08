@@ -7,7 +7,7 @@
 //! RED: `--features old-protocol` with the path deps on the old vendored source and QWALLET_SO = the
 //! retired 3zKg... build (sha256 4495f084...): every exploit test fails there (the exploits work).
 //! F-05/F-06: `--features ae-protocol` with the path deps on the
-//! (a)-(e) source (commit 6cf668b) and QWALLET_SO = that build (sha256 d5f71edc...): the flag and
+//! (a)-(e) source (before F-05/F-06; not in this repository) and QWALLET_SO = that build (sha256 d5f71edc...): the flag and
 //! equal-root tests fail there (both are accepted).
 use litesvm::LiteSVM;
 use solana_account::Account;
@@ -58,7 +58,7 @@ mod proto {
     }
 }
 
-/// The (a)-(e) program's messages (commit 6cf668b): the program id and lengths, but no account flags.
+/// The (a)-(e) program's messages (before F-05): the program id and lengths, but no account flags.
 #[cfg(feature = "ae-protocol")]
 mod proto {
     use solana_address::Address;

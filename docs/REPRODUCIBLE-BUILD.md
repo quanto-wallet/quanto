@@ -9,7 +9,73 @@ Devnet (`FZQ3qZKC...`) and mainnet (`BKrqz732...`) run the same program bytes: `
 sha256 `d915abb56f56ea89142132e93d66a9c96c48367f5638b342f34a015a90a55cfa`, 22,848 bytes (`program.soSha256` and
 `program.soLen` in `clusters.json`). Both programs are immutable (no upgrade authority).
 
-### Toolchain (read from the tools on the build machine, 7 Dec 2026)
+### One command: rebuild it in Docker and compare it with mainnet
+From a fresh clone of this repository, on any machine with Docker (with BuildKit, the default builder since Docker 23):
+```sh
+scripts/verify-build.sh
+```
+It builds `vendor/winterwallet` in `scripts/verify-build.Dockerfile`, reads the deployed program from mainnet and prints
+(this is its output on 8 Dec 2026, from a clean `git archive` at another path):
+```
+  rebuilt from this source:  sha256 d915abb56f56ea89142132e93d66a9c96c48367f5638b342f34a015a90a55cfa, 22848 bytes
+  clusters.json:             sha256 d915abb56f56ea89142132e93d66a9c96c48367f5638b342f34a015a90a55cfa, 22848 bytes
+  rebuilt = clusters.json: yes
+  on chain (mainnet):        sha256 d915abb56f56ea89142132e93d66a9c96c48367f5638b342f34a015a90a55cfa, first 22848 of 22848 bytes; nonzero bytes after them: 0
+    program BKrqz732uS2yjqPqu8wAQicmpXBW88e9FG5XyjvJS4gh, ProgramData 9wLBgW4x3DcWrkv4v61TsjVXmfQbX9LdEMroQ6BMut27, upgrade authority none (read from https://api.mainnet-beta.solana.com)
+  rebuilt = on chain: yes
+SAME: this source builds, byte for byte, the program deployed at BKrqz732uS2yjqPqu8wAQicmpXBW88e9FG5XyjvJS4gh.
+```
+It exits 0 only if all three are equal. The first run takes a few minutes (it builds cargo-build-sbf and downloads
+platform-tools, 531 MB); later runs reuse Docker's cache. `.github/workflows/verify-build.yml` runs the same command on
+GitHub's `ubuntu-latest` at every push, and by hand.
+
+| Input | How it is pinned |
+|---|---|
+| Base image | `rust@sha256:f31fa9eaac4e417505e10009786ec0c636558e02dff3fa662cc92c10894ba065` (Rust 1.98.1, Debian 13, linux/amd64), the base of solana-verify's own images for Agave 4.4. It only compiles cargo-build-sbf. |
+| `cargo-build-sbf` | 4.5.0 from crates.io, `cargo install --locked` |
+| platform-tools | v1.57 (rustc 1.95.0-dev ae660768a): `platform-tools-linux-x86_64.tar.bz2` from github.com/anza-xyz/platform-tools, checked against sha256 `b0f7af104adf726fff2a6a09ea2eb2f2d2965c92295f4d7388c08d140e0c2b00` before use (the sha256 GitHub lists for that release file; every file in it is the same as in the platform-tools on the machine that built the deployed program) |
+| The program's dependencies | `vendor/winterwallet/Cargo.lock`, `--locked` (cargo checks each crate against its checksum there) |
+| The source | `vendor/winterwallet` as it is in your checkout (the script says when it has uncommitted changes) |
+
+Mainnet is only read: two `getAccountInfo` calls, the program account (which names its ProgramData account) and the
+ProgramData account (whose data is the deployed program). `SOLANA_RPC=<url>` reads through another RPC; the script prints
+only its host.
+
+- **What it proves**: the program at `BKrqz732...`, which nobody can change (upgrade authority none), is exactly what
+  this source compiles to with this toolchain. Reading `vendor/winterwallet/program` and the crates it uses is reading
+  the deployed program; `docs/CHANGES-FROM-UPSTREAM.md` lists every line that differs from upstream WinterWallet.
+- **What it does not prove**: that the program is correct or safe (that is a question about the source, which you can
+  now read knowing it is what runs); anything about the extension or the website (below); that the build tools
+  themselves (Rust, LLVM, platform-tools, cargo-build-sbf, the crates) are honest: like every build, it trusts them. It
+  reads mainnet through one RPC; the Solana CLI commands below are a second, independent look at the same bytes. It
+  checks mainnet only; devnet's program has the same bytes (the same commands with devnet's RPC and id).
+- **Not tried**: a machine that is not x86_64 (Docker then emulates linux/amd64, slowly; we have not compared the output
+  of such a run).
+
+### The standard tool: solana-verify
+[solana-verify](https://github.com/solana-foundation/solana-verifiable-build) (0.6.1, 3 Dec 2026) builds in its own
+images, `solanafoundation/solana-verifiable-build`. None of them has cargo-build-sbf 4.5.0: on 8 Dec 2026 the newest,
+for Agave 4.4.2, installs cargo-build-sbf 4.4.0 with the same platform-tools v1.57 (from 4.4.0 to 4.5.0,
+cargo-build-sbf changed how it installs and reports its tools, not how it builds). With that image, pinned by digest, it
+builds the same bytes (8 Dec 2026, solana-verify 0.6.1, from a clean `git archive`):
+```sh
+cd vendor/winterwallet
+solana-verify build --library-name winterwallet_program \
+  --base-image solanafoundation/solana-verifiable-build@sha256:eee19d9c5ae42a57fff35e66c18508f67a2e61920a26e32412f5f703d5799683
+sha256sum target/deploy/winterwallet_program.so      # d915abb5..., 22,848 bytes
+```
+solana-verify's own hash leaves out the zero bytes at the end of a program before hashing (ours ends with 15), so it
+prints a different number for the same bytes: `solana-verify get-executable-hash target/deploy/winterwallet_program.so`
+and `solana-verify get-program-hash -u https://api.mainnet-beta.solana.com BKrqz732uS2yjqPqu8wAQicmpXBW88e9FG5XyjvJS4gh`
+both print `4e54ad39ea4ce21a26dd408a90e832bd8c2ae0a5d8f150a27f1a3c3f72eacd61`.
+
+The "verified" badge some explorers show comes from OtterSec's registry, which needs an on-chain record of the build
+(an account of OtterSec's program, written by a key the registry trusts for this program). It has not been requested
+for this program.
+
+### The same build with the Solana tools installed
+
+#### Toolchain (read from the tools on the build machine, 7 Dec 2026)
 | Tool | Version |
 |---|---|
 | `cargo-build-sbf` | 4.5.0 (installed with the Solana CLI) |
@@ -17,11 +83,12 @@ sha256 `d915abb56f56ea89142132e93d66a9c96c48367f5638b342f34a015a90a55cfa`, 22,84
 | Solana CLI | solana-cli 4.4.2 (Agave, src 1def29ed) |
 | OS | Linux 6.8.0 x86_64 |
 
-### Source
+#### Source
 `vendor/winterwallet` in this repository: WinterWallet 672fc678 (MIT, `vendor/winterwallet/PINNED.txt`) plus the fixes
-`core/PROGRAM.md` lists. Dependencies are pinned by `vendor/winterwallet/Cargo.lock` (`--locked`).
+`core/PROGRAM.md` lists; `docs/CHANGES-FROM-UPSTREAM.md` lists every changed line with its reason. Dependencies are
+pinned by `vendor/winterwallet/Cargo.lock` (`--locked`).
 
-### Build
+#### Build
 ```sh
 git archive <commit> vendor/winterwallet | tar -x -C <empty folder>
 cd <empty folder>/vendor/winterwallet
@@ -40,11 +107,6 @@ tail -c +22849 onchain.so | tr -d '\0' | wc -c          # = 0 (nothing but zeros
 solana -u https://api.mainnet-beta.solana.com program show BKrqz732uS2yjqPqu8wAQicmpXBW88e9FG5XyjvJS4gh   # Authority: none
 ```
 For devnet: `-u https://api.devnet.solana.com` and `FZQ3qZKCycJn2aFGzn2KJQPkKbH1FxPND7dRbGPi1qmf`.
-
-### solana-verify
-The check that explorers show (`solana-verify verify-from-repo`) rebuilds in its own Docker image, which may give
-different bytes from the build above; it has not been run for this program. The build above, `scripts/check-build.sh`
-and the on-chain dump are the check.
 
 ## The signer (WebAssembly)
 

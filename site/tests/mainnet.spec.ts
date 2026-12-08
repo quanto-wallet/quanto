@@ -26,7 +26,7 @@ const NEVER_SAID = quoted(section2.match(/\*\*Never said:\*\*.*/)![0]).flatMap((
   return m ? [m[1] + m[2], m[1] + m[3]] : [p];
 });
 const DEVNET_LIMITS = section2
-  .split('**Not protected')[1]
+  .split('**Good to know')[1]
   .split(/\n(?=\d\. )/)
   .slice(1)
   .map((item) => owner8Dec(oneLine(item.replace(/^\d\. /, '').split('\n').filter((l) => !l.trim().startsWith('(')).join(' '))));
@@ -112,6 +112,15 @@ test("limits box: the technical limits for real funds, and no audit or cap line:
   expect(body).not.toContain("Solana's network itself (validators, consensus) still uses ordinary signatures.");
   for (const gone of [/unaudited/i, /\baudit/i, /\bcap\b/i, /\b1 SOL\b/, /independent review/i]) expect(all).not.toMatch(gone);
   await expect(page.locator('#limits .intro')).toHaveText('Read these before you put real SOL in it.');
+});
+
+// The box's heading: "Good to know" (it was "What it does not protect"), the same as DECISION.md section 2's.
+test('"Good to know": the mainnet box of limits is headed "Good to know", as DECISION.md section 2 heads it, and keeps its 4 items; nothing on the page says "does not protect" or "not protected"', async ({ page }) => {
+  expect(section2.match(/^\*\*(.+?) - shown/m)?.[1]).toBe('Good to know');
+  await page.goto('/');
+  await expect(page.locator('#limits h2')).toHaveText('Good to know');
+  await expect(page.locator('#limits ol > li')).toHaveCount(4);
+  expect(oneLine(await page.locator('body').innerText())).not.toMatch(/does not protect|not protected/i);
 });
 
 // The mainnet wording: no "unaudited", no cap, and no "no
@@ -211,6 +220,191 @@ test("the coin's metadata is published at the site root: the served /coin.json a
     expect(file.status(), `${path} is not served`).toBe(200);
     expect((await file.body()).equals(readFileSync(new URL(`coin${path}`, root))), `the served ${path} is not coin${path} byte for byte`).toBe(true);
   }
+});
+
+// "Verify with your AI" and /privacy. Expected values come from mainnet itself (read by the test in Node), the zip the
+// site serves, vendor/winterwallet/PINNED.txt, the page's own limits box, and the project's stated places and words:
+// the public source repository, the site's address, the two AI sites' prefill links and the prompt's first sentence.
+const SOURCE = 'https://github.com/quanto-wallet/quanto';
+const SITE = 'https://twentyfortyeightbit.pages.dev';
+const OPENER = "Please independently verify these claims about the Quanto wallet and tell me what you could and couldn't confirm.";
+const ASK = { Claude: 'https://claude.ai/new?q=', ChatGPT: 'https://chatgpt.com/?q=' };
+const LOADER = 'BPFLoaderUpgradeab1e11111111111111111111111';
+// Words that would ask the AI to vouch for the project or try to persuade it, instead of asking it to check.
+const PERSUADE = /\b(vouch|trust|legit|guarantee|endorse|recommend|reputable|safe|best)\w*/i;
+const sha256hex = (b: Buffer) => createHash('sha256').update(b).digest('hex');
+// The one command that rebuilds the program from the source, as the README gives it: the first line of the first code
+// block in its section "Rebuild the program and compare it with mainnet".
+const README_REBUILD = readFileSync(new URL('README.md', root), 'utf8')
+  .split('\n## Rebuild the program and compare it with mainnet\n')[1]
+  ?.match(/```sh\n(.+)\n/)?.[1];
+
+test("/verify.txt and /verify.json: the program id, its ProgramData address, upgrade authority none, the deployed bytes' sha256, the deploy transaction, the served zip's sha256, WinterWallet's pinned commit and the source link each equal mainnet's or the build's own value, with a way to check each; claim 4 also gives the README's one command that rebuilds the program; the limits are the page's; the prompt opens with the neutral request and never asks the AI to vouch", async ({ page, request }) => {
+  const txtRes = await request.get('/verify.txt');
+  expect(txtRes.status(), '/verify.txt is not served').toBe(200);
+  const text = await txtRes.text();
+  const jsonRes = await request.get('/verify.json');
+  expect(jsonRes.status(), '/verify.json is not served').toBe(200);
+  const v = await jsonRes.json();
+
+  // The program: its id is clusters.json's; its ProgramData address, upgrade authority and bytes are mainnet's.
+  expect(v.program.id).toBe(OURS);
+  const chain = await chainStatus(TEST_RPC, OURS);
+  expect(chain).toMatchObject({ state: 'immutable', authority: null, sha256: clusters.program.soSha256 });
+  expect(v.program.programData, 'not the ProgramData address mainnet names for the program').toBe(chain.programData);
+  expect(v.program.upgradeAuthority).toBe('none (immutable)');
+  expect(v.program.sha256).toBe(chain.sha256);
+  expect(v.program.bytesHashed).toBe(clusters.program.soLen);
+
+  // The deploy transaction: the ProgramData account's oldest transaction on mainnet; it succeeded and touches the
+  // ProgramData account, the program and the loader.
+  const sigs: { signature: string }[] = [];
+  for (let before: string | undefined; ; ) {
+    const batch = await rpc(TEST_RPC, 'getSignaturesForAddress', [chain.programData, { limit: 1000, before }]);
+    sigs.push(...batch);
+    if (batch.length < 1000) break;
+    before = batch.at(-1).signature;
+  }
+  expect(v.program.deployTx, "not the ProgramData account's first transaction").toBe(sigs.at(-1)!.signature);
+  expect(clusters.mainnet.program.deployTx).toBe(v.program.deployTx);
+  const tx = await rpc(TEST_RPC, 'getTransaction', [v.program.deployTx, { encoding: 'json', maxSupportedTransactionVersion: 0 }]);
+  expect(tx.meta.err).toBeNull();
+  expect(tx.transaction.message.accountKeys).toEqual(expect.arrayContaining([chain.programData, OURS, LOADER]));
+
+  // The extension: the very zip this site serves.
+  const zip = await (await request.get('/2048bit-extension.zip')).body();
+  expect(zip.subarray(0, 2).toString()).toBe('PK');
+  expect(v.extension).toMatchObject({ url: `${SITE}/2048bit-extension.zip`, sha256: sha256hex(zip), size: zip.length });
+
+  // Upstream and source.
+  const pinned = readFileSync(new URL('vendor/winterwallet/PINNED.txt', root), 'utf8');
+  expect(v.upstream).toEqual({ name: 'WinterWallet', licence: 'MIT', url: pinned.match(/^URL:\s+(\S+)/m)![1], commit: pinned.match(/^Commit:\s+([0-9a-f]{40})\b/m)![1] });
+  expect(v.source.url).toBe(SOURCE);
+
+  // The limits: the beta, and the page's own limits box, word for word.
+  await page.goto('/');
+  const shown = (await page.locator('#limits ol > li').allTextContents()).map(oneLine);
+  expect(v.status).toBe('Mainnet beta');
+  expect(v.limits).toEqual(shown);
+
+  // The text: the neutral request first, then every value with a way to check it.
+  expect(text.startsWith(`${OPENER}\n`), 'the prompt does not open with the neutral request').toBe(true);
+  for (const value of [OURS, chain.programData!, chain.sha256!, v.program.deployTx, sha256hex(zip), v.upstream.url, v.upstream.commit, SOURCE, 'Mainnet beta', ...shown])
+    expect(oneLine(text)).toContain(value);
+  for (const check of [
+    `solana program show ${OURS} --url mainnet-beta`,
+    `https://explorer.solana.com/address/${OURS}`,
+    `https://solscan.io/account/${OURS}`,
+    `solana program dump ${OURS}`,
+    `head -c ${clusters.program.soLen} `,
+    `https://explorer.solana.com/tx/${v.program.deployTx}`,
+    'shasum -a 256',
+    'docs/REPRODUCIBLE-BUILD.md',
+    'docs/CHANGES-FROM-UPSTREAM.md',
+  ])
+    expect(text).toContain(check);
+  // Claim 4 (the deployed bytes' sha256): the rebuild, with the README's own command.
+  expect(README_REBUILD, 'the README gives no one command under "Rebuild the program and compare it with mainnet"').toMatch(/scripts\/verify-build\.sh$/);
+  const claim4 = text.split(/\n(?=\d+\. )/).find((claim) => claim.startsWith('4. '));
+  expect(claim4).toContain(`\n   Rebuild the program with: ${README_REBUILD} and compare the printed sha256 with the on-chain one.`);
+  expect(v.program.checks.rebuild).toBe(README_REBUILD);
+  expect(text).toMatch(/upgrade authority: none \(immutable\)/i);
+  expect(text).toContain('Built on WinterWallet (MIT)');
+  expect(text).toMatch(/rather than assum/i);
+  expect(text).toMatch(/each claim/i);
+  expect(text).not.toMatch(PERSUADE);
+});
+
+test('Verify with your AI: "Copy verification prompt" copies /verify.txt word for word with the copy animation; "Ask Claude" and "Ask ChatGPT" open a new tab (rel noreferrer) with that prompt, or with the short one that points to /verify.txt when the full one would make the link longer than 2,000 characters', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  const full = (await (await page.request.get('/verify.txt')).text()).trim();
+  expect(full.startsWith(OPENER)).toBe(true);
+  await page.goto('/');
+  const section = page.locator('#verify');
+  await expect(section.getByRole('heading', { level: 2 })).toHaveText('Verify with your AI');
+
+  const copy = section.getByRole('button', { name: 'Copy verification prompt' });
+  await expect(copy).toHaveClass(/\bcopy\b/); // the page's copy button, with its fold-into-a-check animation
+  await copy.click();
+  await expect(copy).toHaveAttribute('data-state', 'copied');
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(full);
+  await expect(copy).not.toHaveAttribute('data-state', 'copied', { timeout: 3_000 });
+
+  const carried: string[] = [];
+  for (const [name, base] of Object.entries(ASK)) {
+    const link = section.getByRole('link', { name: new RegExp(`^Ask ${name}\\b`) });
+    await expect(link).toHaveAttribute('target', '_blank');
+    expect(((await link.getAttribute('rel')) ?? '').split(/\s+/)).toContain('noreferrer');
+    const href = (await link.getAttribute('href'))!;
+    expect(href.startsWith(base), href.slice(0, 40)).toBe(true);
+    const url = new URL(href);
+    expect([...url.searchParams.keys()]).toEqual(['q']);
+    const q = url.searchParams.get('q')!;
+    if ((base + encodeURIComponent(full)).length <= 2000) expect(q).toBe(full);
+    else {
+      expect(href.length).toBeLessThanOrEqual(2000);
+      expect(q.startsWith(`${OPENER} `)).toBe(true);
+      expect(q).toContain(`${SITE}/verify.txt`);
+      expect(q).toMatch(/each claim/i);
+      expect(q).not.toMatch(PERSUADE);
+    }
+    carried.push(q);
+  }
+  expect(carried[0], 'both links carry the same prompt').toBe(carried[1]);
+});
+
+test("/privacy: linked from the footer beside the Source code link; keys are made and kept on the device, encrypted with the password; nothing is collected (no analytics, no cookies, no servers of ours); the one RPC host is this site's mainnet RPC, the same the served extension's manifest allows, and it sees the IP address and the public addresses; a contact placeholder; no third-party loads", async ({ page, request, baseURL }) => {
+  await page.goto('/');
+  const foot = page.locator('.foot');
+  await expect(foot.getByRole('link', { name: 'Source code', exact: true })).toHaveAttribute('href', SOURCE);
+  const link = foot.getByRole('link', { name: 'Privacy', exact: true });
+  await expect(link).toHaveAttribute('href', '/privacy');
+  await link.click();
+  await expect(page).toHaveURL(/\/privacy\/?$/);
+  // Every request the privacy page itself makes, from a fresh load.
+  const origins = new Set<string>();
+  page.on('request', (r) => origins.add(new URL(r.url()).origin));
+  await page.reload({ waitUntil: 'load' });
+  await expect(page.locator('h1')).toHaveText('Privacy');
+
+  const host = new URL(PAGE_RPC).host;
+  const text = oneLine(await page.locator('main').innerText());
+  for (const fact of [
+    /made and kept on your device/i,
+    /encrypted with your password/i,
+    /we collect nothing/i,
+    /no analytics/i,
+    /no cookies/i,
+    /no servers of ours/i,
+    new RegExp(`Solana mainnet RPC \\(${host.replace(/\./g, '\\.')}\\)`),
+    /read balances/i,
+    /send transactions/i,
+    /IP address/,
+    /public addresses/,
+    /CONTACT_EMAIL_TBD/,
+  ])
+    expect(text).toMatch(fact);
+  expect(text).not.toMatch(/devnet/i);
+
+  // The extension the site serves talks to that same host and no other (its manifest's connect-src).
+  const dir = mkdtempSync(join(tmpdir(), 'site-privacy-'));
+  try {
+    writeFileSync(join(dir, 'served.zip'), await (await request.get('/2048bit-extension.zip')).body());
+    const manifest = JSON.parse(execFileSync('unzip', ['-p', join(dir, 'served.zip'), 'manifest.json'], { encoding: 'utf8' }));
+    const connect = manifest.content_security_policy.extension_pages.split(';').map((d: string) => d.trim()).find((d: string) => d.startsWith('connect-src'));
+    const hosts = new Set(connect.split(/\s+/).slice(1).filter((s: string) => s !== "'self'").map((s: string) => new URL(s).host));
+    expect([...hosts]).toEqual([host]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+
+  // No third-party loads: every request and every loaded file is the site's own, under its CSP.
+  expect([...origins]).toEqual([baseURL]);
+  const loads = await page.evaluate(() => [...document.querySelectorAll('[src], link[href]')].map((el) => (el as HTMLImageElement).src || (el as HTMLLinkElement).href));
+  for (const url of loads) expect(new URL(url).origin, url).toBe(baseURL);
+  await expect(page.locator('meta[http-equiv="content-security-policy"]')).toHaveAttribute('content', /default-src 'self'/);
+  const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+  expect(axe.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(' ')}`)).toEqual([]);
 });
 
 test('phone (360x740): the download button is fully on the first screen', async ({ page }) => {

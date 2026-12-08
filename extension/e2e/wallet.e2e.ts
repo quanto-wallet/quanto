@@ -27,18 +27,24 @@
 // (made here with too few compute units, so it sits in the vault's history) is found by the restore and is the only thing that
 // key ever sends; after Close the next deposit opens the next vault at a new address, and a send to the closed vault's address
 // (from the Wallet, or vault 1's send or Send all) is refused by the worker (review finding, 7 Dec 2026).
+// Easy to use (v0.1.3, with Phantom's extension as the bar): one home (the total, one row of Receive / Send / Deposit, a Wallet row
+// and a Vault row), a first-run hint, Receive with Copy and a QR code a separate decoder (jsQR) reads back as the address, Send with a
+// From switch, the address field focused (Ctrl+V with no click) and Max (computed by the worker: the chain's balances, Solana's
+// 5,000-lamport fee and rent-exempt minimums say what it must be), Deposit with Max, plain words on the main screens (the technical
+// detail behind Details), three tabs with Lock in the header, and a 429 from the RPC shown as "Network busy, try again in a minute".
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium, expect, test, type BrowserContext, type Locator, type Page } from "@playwright/test";
+import jsQR from "jsqr";
 import { getBase58Encoder } from "@solana/codecs-strings";
 import { Connection, Keypair, LAMPORTS_PER_SOL, PublicKey, SystemProgram, Transaction } from "@solana/web3.js";
 import { waitLanded } from "qwallet-core";
 import { initSync, root, sign } from "qwallet-signer";
 import { createWithdrawPlan } from "../../vendor/winterwallet/sdk/ts/src/plan.ts";
 import clusters from "../../clusters.json" with { type: "json" };
-import { LIMITS, TRUE_SENTENCE } from "../lib/words";
+import { LIMITS, LIMITS_TITLE, MAINNET_LIMITS, TRUE_SENTENCE } from "../lib/words";
 
 const RPC = process.env.E2E_RPC!;
 const EXT = process.env.E2E_EXT!;
@@ -66,6 +72,8 @@ const COPIED = "Copied. After 60 seconds the clipboard is cleared, even if you c
 /** The note under the copy buttons once something is copied. */
 const copiedNote = (page: Page) => page.getByRole("status").filter({ hasText: COPIED });
 const SOL = LAMPORTS_PER_SOL;
+/** Lamports as the exact SOL a person would type: 1500000 -> "0.0015". */
+const sol = (l: number) => `${Math.floor(l / SOL)}.${String(l % SOL).padStart(9, "0")}`.replace(/\.?0+$/, "");
 // Amounts in lamports, the typed SOL and the texts the popup shows for them. Devnet SOL is scarce, so devnet moves less.
 const A = DEVNET
   ? { fund: 50_000_000, fundText: "0.0500 SOL", walletSend: 1_000_000, walletSendTyped: "0.001", deposit: 20_000_000, depositTyped: "0.02", send: 5_000_000, sendTyped: "0.005", lost: 2_000_000, lostText: "0.002" }
@@ -167,6 +175,54 @@ async function noAuditNoCap(page: Page) {
   expect(/audit|\bcap(s|ped)?\b/i.exec(await page.locator("body").innerText())?.[0] ?? null, "a word on screen").toBeNull();
 }
 
+/** The main screens (home, Receive, Send, Deposit, the review) in plain words: the technical ones are behind Details. */
+async function plainWords(page: Page) {
+  const text = await page.locator("body").innerText();
+  expect(/\broot\b|\bk\d+\b|2³²|2\^32|\brent\b|ordinary key|\bkey \d+/i.exec(text)?.[0] ?? null, "a technical word on a main screen").toBeNull();
+}
+
+/** Home's row of actions: Receive, Send, Deposit. */
+const action = (page: Page, name: "Receive" | "Send" | "Deposit") => page.getByTestId("actions").getByRole("button", { name, exact: true });
+
+/** Send's From switch, set to the Vault (a click on its label, as a person does). */
+async function fromVault(page: Page) {
+  await page.getByTestId("from").getByText("Vault", { exact: true }).click();
+  await expect(page.getByRole("radio", { name: "Vault" })).toBeChecked();
+}
+
+/** The live one-time key, as the Vault's Details sheet shows it (the main screens show no key numbers). */
+async function expectKey(page: Page, key: number, root?: string) {
+  await page.getByTestId("vault-card").getByRole("button", { name: "Details" }).click();
+  const sheet = page.getByTestId("vault-details");
+  await expect(sheet.getByTestId("vault-key")).toHaveAttribute("data-key", String(key), { timeout: READ });
+  if (root) await expect(sheet.getByTestId("vault-key")).toHaveText(`key ${key} of 2³² · root ${root.slice(0, 8)}…`);
+  await sheet.getByRole("button", { name: "Close" }).click();
+  await expect(sheet).toHaveCount(0);
+}
+
+/** Receive: the row's QR code, read by jsQR (a decoder that is not the popup's encoder) from the canvas's own pixels, and the
+ *  address printed under it; both must be `want` when given. Returns the address. */
+async function receiveQr(page: Page, which: "wallet" | "vault", want?: string): Promise<string> {
+  const row = page.getByTestId(`receive-${which}`);
+  await row.getByRole("button", { name: "QR" }).click();
+  const canvas = row.getByTestId("qr");
+  await expect(canvas).toBeVisible();
+  const { width, height, rgba } = await canvas.evaluate((c: HTMLCanvasElement) => {
+    const d = c.getContext("2d")!.getImageData(0, 0, c.width, c.height);
+    return { width: d.width, height: d.height, rgba: Array.from(d.data) };
+  });
+  // The canvas holds one pixel per module; scaled up 8 times (nearest neighbour), as a person's camera would see it drawn large.
+  const S = 8;
+  const big = new Uint8ClampedArray(width * S * height * S * 4);
+  for (let y = 0; y < height * S; y++)
+    for (let x = 0; x < width * S; x++) for (let k = 0; k < 4; k++) big[(y * width * S + x) * 4 + k] = rgba[(Math.floor(y / S) * width + Math.floor(x / S)) * 4 + k]!;
+  const read = jsQR(big, width * S, height * S)?.data ?? null;
+  const shown = (await row.getByTestId("receive-address").textContent())!;
+  expect(read, "the QR code reads as the address shown under it").toBe(shown);
+  if (want) expect(shown).toBe(want);
+  return shown;
+}
+
 /** The review screen before a signature: the receiver as the worker decoded it, the exact amount, the fee and who pays it,
  *  the key; then Confirm. `unsigned` must still hold on chain while the review is open (nothing signed or sent yet). */
 async function review(
@@ -184,7 +240,10 @@ async function review(
   await expect(card.getByTestId("review-fee")).toHaveAttribute("data-lamports", String(want.fee));
   await expect(card.getByTestId("review-fee")).toContainText(`paid by the Wallet ${want.wallet.slice(0, 4)}…${want.wallet.slice(-4)}`);
   await expect(card.getByTestId("review-key")).toHaveAttribute("data-key", want.key);
-  if (want.waitingKey !== undefined) await expect(card.getByTestId("review-waiting")).toContainText(`key ${want.waitingKey}'s waiting send`);
+  if (want.waitingKey !== undefined) {
+    await expect(card.getByTestId("review-waiting")).toHaveAttribute("data-key", String(want.waitingKey));
+    await expect(card.getByTestId("review-waiting")).toContainText("has not arrived yet goes out, exactly as it was signed");
+  }
   else await expect(card.getByTestId("review-waiting")).toHaveCount(0);
   await unsigned();
   return card.getByRole("button", { name: "Confirm" });
@@ -205,6 +264,13 @@ test(`2048bit extension: create, fund, send from the Wallet, deposit, send from 
 
   initSync({ module: readFileSync(new URL("../../signer/pkg/qwallet_signer_bg.wasm", import.meta.url)) });
   let { context, page, popup } = await launch();
+  // Anything the popup throws, and any Content Security Policy refusal (the QR code is drawn in the popup under the build's CSP).
+  const problems: string[] = [];
+  const watch = (p: Page) => {
+    p.on("pageerror", (e) => problems.push(`uncaught in the popup: ${e.message}`));
+    p.on("console", (m) => m.type() === "error" && /Content Security Policy|Refused to/i.test(m.text()) && problems.push(`CSP: ${m.text()}`));
+  };
+  watch(page);
   let words = "";
   let privateKey = ""; // the Wallet account's key as "Copy private key" put it on the clipboard (base58)
   let keyAddress = ""; // the address that key opens (Keypair.fromSecretKey), solana-keygen's for the words
@@ -220,6 +286,18 @@ test(`2048bit extension: create, fund, send from the Wallet, deposit, send from 
   const vaultCard = page.getByTestId("vault-card");
   const shownKey = page.getByTestId("vault-key");
 
+  await test.step("the built manifest: Manifest V3, a description of at most 132 characters (the Chrome Web Store's limit), minimum_chrome_version 109 (the first Chrome with the offscreen API), and icons 16, 32, 48 and 128 that are PNGs of those sizes in the build", async () => {
+    const manifest = JSON.parse(readFileSync(join(EXT, "manifest.json"), "utf8"));
+    expect(manifest.manifest_version).toBe(3);
+    expect(manifest.description).toBe(LABEL);
+    expect(manifest.description.length).toBeLessThanOrEqual(132);
+    expect(manifest.minimum_chrome_version).toBe("109");
+    for (const size of [16, 32, 48, 128]) {
+      const png = readFileSync(join(EXT, manifest.icons[size]));
+      expect([png.readUInt32BE(16), png.readUInt32BE(20)], `icons[${size}]`).toEqual([size, size]);
+    }
+  });
+
   await test.step(`create like Phantom or easier: Welcome, a password, the recovery phrase (Copy recovery phrase, Copy private key, I saved it), home, in at most ${PHANTOM_CLICKS} clicks (Phantom's published flow, with no copy); both copies right on the clipboard: the 24 words shown, and a 64-byte key that opens solana-keygen's m/44'/501'/0'/0' account for them; no "vault" or "Winternitz" on these screens; the beta banner and the warnings shown`, async () => {
     // Every click from the first screen to home, counted twice: by the test, and by the page (every real click it receives).
     let clicks = 0;
@@ -234,7 +312,7 @@ test(`2048bit extension: create, fund, send from the Wallet, deposit, send from 
     });
     const plain = async () => expect(await page.locator("body").innerText()).not.toMatch(/vault|winternitz/i);
 
-    await expect(page.locator(".net")).toHaveText(DEVNET ? "devnet" : MAINNET ? "practice · local · mainnet rules" : "practice · local"); // the build under test
+    await expect(page.locator(".net")).toHaveCount(0); // the network pill is on home only
     await expect(page.locator("header.bar .wordmark")).toHaveText("Quanto"); // the popup header's name (the Quanto rename)
     await banner(page);
     await expect(page.getByTestId("status-line")).toHaveText(STATUS);
@@ -288,7 +366,7 @@ test(`2048bit extension: create, fund, send from the Wallet, deposit, send from 
     expect(clicks).toBeLessThanOrEqual(PHANTOM_CLICKS);
     console.log(`create: ${clicks} clicks from Welcome to home, both copies included (Phantom's published create flow: ${PHANTOM_CLICKS}, no copy); the copied key opens ${keyAddress}, solana-keygen's m/44'/501'/0'/0' address for the words shown`);
     await banner(page);
-    await expect(page.getByTestId("wallet-card").locator(".addr")).toHaveText(`${keyAddress.slice(0, 4)}…${keyAddress.slice(-4)}`);
+    await expect(page.locator(".net")).toHaveText(DEVNET ? "devnet" : MAINNET ? "practice · local · mainnet rules" : "practice · local"); // the build under test
     await shot(page, "04-home-new");
   });
 
@@ -303,6 +381,45 @@ test(`2048bit extension: create, fund, send from the Wallet, deposit, send from 
     await expect.poll(async () => which(await clipboard(page), { "the private key": privateKey }), { timeout: 15_000 }).toBe("empty");
     console.log(`clipboard: the private key was still there at 45 s and empty at ${Math.round((Date.now() - copiedAt) / 1000)} s, the popup closed meanwhile`);
     await expect(vaultCard).toBeVisible({ timeout: READ }); // the reopened popup is home again
+  });
+
+  await test.step('one clear home: the total (Wallet + Vault, 0 SOL), one row of Receive / Send / Deposit with Deposit the primary one, a Wallet row "For everyday use" and a Vault row "Extra protection for savings"; the first-run hint "Add SOL to get started" opens Receive; plain words only, the technical ones behind Details (the Wallet\'s full address there is the copied key\'s); three tabs (Home, Activity, Settings), Lock an icon in the header, the network pill on home only', async () => {
+    await expect(page.getByTestId("total-balance")).toHaveAttribute("data-lamports", "0");
+    await expect(page.getByTestId("total-balance")).toHaveText("0.0000 SOL");
+    await expect(page.getByTestId("actions").getByRole("button")).toHaveText(["Receive", "Send", "Deposit"]);
+    await expect(action(page, "Deposit")).toHaveClass(/\bprimary\b/);
+    await expect(action(page, "Send")).not.toHaveClass(/\bprimary\b/);
+    await expect(page.getByTestId("wallet-card")).toContainText("For everyday use");
+    await expect(vaultCard).toContainText("Extra protection for savings");
+    await expect(vaultCard).toContainText("Empty. Deposit to start.");
+    await expect(page.locator("nav.tabs button")).toHaveText(["Home", "Activity", "Settings"]);
+    await expect(page.locator("header.bar").getByRole("button", { name: "Lock" })).toBeVisible();
+    await plainWords(page);
+    await noAuditNoCap(page);
+    const hint = page.getByTestId("first-run-hint");
+    await expect(hint).toContainText("Add SOL to get started");
+    await hint.getByRole("button", { name: "Receive" }).click();
+    await expect(page.locator(".bar .title")).toHaveText("Receive");
+    await expect(page.locator(".net")).toHaveCount(0); // not on an inner screen
+    await page.getByRole("button", { name: "Back" }).click();
+    for (const tab of ["Activity", "Settings"]) {
+      await page.locator("nav.tabs").getByRole("button", { name: tab }).click();
+      await expect(page.locator(".bar .title")).toHaveText(tab);
+      await expect(page.locator(".net")).toHaveCount(0);
+      await expect(page.locator("header.bar").getByRole("button", { name: "Lock" })).toBeVisible();
+    }
+    await page.locator("nav.tabs").getByRole("button", { name: "Home" }).click();
+    await expect(page.locator(".net")).toBeVisible();
+    // Details: the Wallet's full address (the account the copied private key opens) and its kind of key; the Vault's not opened yet.
+    await page.getByTestId("wallet-card").getByRole("button", { name: "Details" }).click();
+    await expect(page.getByTestId("wallet-address")).toHaveAttribute("data-address", keyAddress);
+    await expect(page.getByTestId("wallet-details")).toContainText("Ed25519");
+    await shot(page, "04d-wallet-details");
+    await page.getByTestId("wallet-details").getByRole("button", { name: "Close" }).click();
+    await vaultCard.getByRole("button", { name: "Details" }).click();
+    await expect(page.getByTestId("vault-details")).toContainText("Not opened yet. Your first deposit opens it");
+    await page.getByTestId("vault-details").getByRole("button", { name: "Close" }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
   });
 
   await test.step("settings: Show recovery phrase and Show private key each need the password (a wrong one is refused by the background worker and shows nothing); each shows the same secret as at creation, with its Copy; Hide drops it", async () => {
@@ -342,20 +459,33 @@ test(`2048bit extension: create, fund, send from the Wallet, deposit, send from 
     await page.getByRole("button", { name: "Home" }).click();
   });
 
+  // The limits box (DECISION.md section 2, checked word for word by test/words.test.ts): devnet's 5; mainnet's 4 (1, 2, 4 and 5).
+  // Neither has "This is real SOL" or the line about Solana's network itself.
+  const SHOWN = MAINNET ? MAINNET_LIMITS : LIMITS;
   const limitsTitle = DEVNET
-    ? "limits: label and the 6 limits word for word; our devnet program reads Authority: none on chain (solana program show), so the True sentence and limit 3's own-copy note show; Close in reach without scrolling"
-    : "limits: label and the 6 limits word for word; the True sentence and limit 3's own-copy note hidden while the program is upgradeable, shown once --final reads on chain; Close in reach without scrolling";
-  await test.step(limitsTitle, async () => {
+    ? "limits: label and the 5 limits word for word; our devnet program reads Authority: none on chain (solana program show), so the True sentence and limit 3's own-copy note show; Close in reach without scrolling"
+    : `limits: label and the ${MAINNET ? "4 mainnet" : "5"} limits word for word, and no others; the True sentence${MAINNET ? "" : " and limit 3's own-copy note"} hidden while the program is upgradeable, shown once --final reads on chain; Close in reach without scrolling`;
+  await test.step(`${limitsTitle}; the limits open from Settings (no Limits tab)`, async () => {
     const sheet = page.getByRole("dialog");
+    const openLimits = async () => {
+      await page.locator("nav.tabs").getByRole("button", { name: "Settings" }).click();
+      await page.getByRole("button", { name: LIMITS_TITLE }).click();
+    };
+    await expect(page.locator("nav.tabs").getByRole("button", { name: "Limits" })).toHaveCount(0);
+    const limitsShown = async () => {
+      await expect(sheet).toContainText(LABEL);
+      await expect(sheet.locator("ol.limits > li")).toHaveCount(SHOWN.length);
+      for (const [i, limit] of SHOWN.entries()) await expect(sheet.locator("ol.limits > li").nth(i)).toContainText(limit);
+      for (const gone of ["This is real SOL", "Solana's network itself", "The live program can be changed"].slice(0, MAINNET ? 3 : 2)) await expect(sheet).not.toContainText(gone);
+    };
     if (DEVNET) {
       // Already immutable since 7 Dec 2026 (core/PROGRAM.md); read by the solana CLI, not by the extension's own code.
       const show = execFileSync("solana", ["-u", RPC, "-k", FEE_PAYER, "program", "show", PROGRAM_ID.toBase58()], { encoding: "utf8" });
       expect(show).toMatch(/^Authority: none$/m);
       console.log(`solana program show: ${show.trim().replace(/\n+/g, " · ")}`);
     } else {
-      await page.getByRole("button", { name: "Limits" }).click();
-      await expect(sheet).toContainText(LABEL);
-      for (const limit of LIMITS) await expect(sheet).toContainText(limit);
+      await openLimits();
+      await limitsShown();
       await expect(sheet.getByText("The protection sentence shows only once")).toBeVisible();
       await expect(sheet.getByTestId("true-sentence")).toHaveCount(0);
       await expect(sheet.getByTestId("limit-3-note")).toHaveCount(0);
@@ -363,45 +493,71 @@ test(`2048bit extension: create, fund, send from the Wallet, deposit, send from 
       const final = execFileSync("solana", ["-u", RPC, "-k", AUTHORITY, "program", "set-upgrade-authority", PROGRAM_ID.toBase58(), "--final"], { encoding: "utf8" });
       console.log(`set-upgrade-authority --final: ${final.trim().replace(/\n+/g, " · ")}`);
     }
-    await page.getByRole("button", { name: "Limits" }).click();
-    await expect(sheet).toContainText(LABEL);
-    for (const limit of LIMITS) await expect(sheet).toContainText(limit);
+    await openLimits();
+    await limitsShown();
     await expect(sheet.getByTestId("true-sentence")).toContainText(TRUE_SENTENCE, { timeout: READ });
-    await expect(sheet.getByTestId("limit-3-note")).toBeVisible();
+    await expect(sheet.getByTestId("limit-3-note")).toHaveCount(MAINNET ? 0 : 1); // mainnet has no limit 3, so no note on it
+    if (!MAINNET) await expect(sheet.getByTestId("limit-3-note")).toBeVisible();
     await noAuditNoCap(page);
     await expect(sheet.getByRole("button", { name: "Close" })).toBeInViewport(); // in reach at 360 x 600, before any scrolling
     await shot(page, "05-limits");
-    await sheet.evaluate((el) => el.scrollTo(0, el.scrollHeight)); // the sheet scrolled to its end: limit 3's note and limits 4-6
+    await sheet.evaluate((el) => el.scrollTo(0, el.scrollHeight)); // the sheet scrolled to its end: the last limits
     await shot(page, "05b-limits-scrolled");
     await sheet.getByRole("button", { name: "Close" }).click();
+    await page.locator("nav.tabs").getByRole("button", { name: "Home" }).click();
   });
 
-  await test.step(`wallet: Receive shows its address; ${DEVNET ? "a transfer of 0.05 devnet SOL from the throwaway fee payer" : "a local airdrop of 2 SOL"} appears on the card`, async () => {
+  await test.step(`Receive: one screen with a Wallet row and a Vault row, each with Copy and a QR code; the Wallet's Copy puts its address on the clipboard and its QR code reads (jsQR) as that address, drawn under the popup's CSP with no refusal; the Vault row waits for the first deposit; ${DEVNET ? "a transfer of 0.05 devnet SOL from the throwaway fee payer" : "a local airdrop of 2 SOL"} then shows on home, and the first-run hint becomes "Move SOL into your Vault to protect it"`, async () => {
     await gentle();
-    await page.getByTestId("wallet-card").getByRole("button", { name: "Receive" }).click();
-    wallet = (await page.getByTestId("receive-address").textContent())!;
-    expect(wallet).toBe(keyAddress); // the Wallet is the account the copied private key opens
+    await action(page, "Receive").click();
+    await expect(page.locator(".bar .title")).toHaveText("Receive");
+    const row = page.getByTestId("receive-wallet");
+    await expect(row).toContainText("Send SOL here from an exchange or another wallet.");
+    await row.getByRole("button", { name: "Copy" }).click();
+    await expect(row.getByRole("button", { name: "Copied" })).toBeVisible();
+    expect(await clipboard(page)).toBe(keyAddress); // the Wallet is the account the copied private key opens
+    wallet = await receiveQr(page, "wallet", keyAddress);
+    const vaultRow = page.getByTestId("receive-vault");
+    await expect(vaultRow).toContainText("Opens with your first deposit.");
+    await expect(vaultRow.getByRole("button")).toHaveCount(0); // no address yet: no Copy, no QR
+    await expect(page.locator(".card.receive")).toContainText(`${MAINNET ? "Mainnet" : "Devnet"} SOL only.`);
+    await plainWords(page);
+    expect(problems).toEqual([]);
     await shot(page, "06-receive-wallet");
     await page.getByRole("button", { name: "Back" }).click();
     const txid = await fund(new PublicKey(wallet), A.fund);
     const balance = page.getByTestId("wallet-balance");
     await expect(balance).toHaveAttribute("data-lamports", String(A.fund), { timeout: READ });
     await expect(balance).toHaveText(A.fundText);
+    await expect(page.getByTestId("total-balance")).toHaveAttribute("data-lamports", String(A.fund));
+    await expect(page.getByTestId("first-run-hint")).toContainText("Move SOL into your Vault to protect it");
+    await expect(page.getByTestId("first-run-hint").getByRole("button", { name: "Deposit" })).toBeVisible();
     console.log(`wallet ${wallet} funded with ${A.fund} lamports (${DEVNET ? "transfer from the throwaway fee payer" : "local airdrop"}), tx ${txid}`);
     await shot(page, "07-home-funded");
   });
 
-  await test.step(`wallet: Send ${A.walletSendTyped} SOL from the Wallet card to a fresh address, on the same send screen in its Wallet mode (the ordinary key signs, no one-time key, no Send all): on chain the receiver gets exactly ${A.walletSendTyped} SOL and the Wallet pays exactly that + the 5,000-lamport fee`, async () => {
+  await test.step(`wallet: Send ${A.walletSendTyped} SOL from home's Send to a fresh address: the From switch starts on the Wallet (the Vault side off: no vault yet), the address field has focus so Ctrl+V pastes with no click, the amount shows what is available, and Max is the balance less Solana's 5,000-lamport fee (no vault: it may empty the Wallet); on chain the receiver gets exactly ${A.walletSendTyped} SOL and the Wallet pays exactly that + the fee`, async () => {
     await gentle();
     const walletKey = new PublicKey(wallet);
     const before = await connection.getBalance(walletKey);
-    await page.getByTestId("wallet-card").getByRole("button", { name: "Send" }).click();
-    await expect(page.locator(".bar .title")).toHaveText("Send from wallet");
-    await expect(page.locator("form .note")).toContainText("Its ordinary key signs this send");
-    await expect(page.getByLabel(/Send all/)).toHaveCount(0);
+    await action(page, "Send").click();
+    await expect(page.locator(".bar .title")).toHaveText("Send");
+    await expect(page.getByRole("radio", { name: "Wallet" })).toBeChecked();
+    await expect(page.getByRole("radio", { name: "Vault" })).toBeDisabled();
+    await expect(page.getByLabel(/Empty and close/)).toHaveCount(0);
     await expect(page.getByText(/one-time key/i)).toHaveCount(0);
     const to = page.getByLabel("To (Solana address)");
-    await to.fill(walletTo.toBase58());
+    await expect(to).toBeFocused();
+    // A real paste with no click first: the address on the clipboard, then Ctrl+V.
+    await page.evaluate((a) => navigator.clipboard.writeText(a), walletTo.toBase58());
+    await page.keyboard.press("ControlOrMeta+V");
+    await expect(to).toHaveValue(walletTo.toBase58());
+    await expect(page.getByTestId("available")).toHaveAttribute("data-lamports", String(before));
+    await expect(page.getByTestId("available")).toHaveText(`${A.fundText.replace(" SOL", "")} SOL available`);
+    await expect(page.getByTestId("max")).toHaveAttribute("data-lamports", String(before - BASE_FEE));
+    await page.getByTestId("max").click();
+    await expect(page.getByLabel("Amount (SOL)")).toHaveValue(sol(before - BASE_FEE));
+    await plainWords(page);
     expect(await to.evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true);
     await page.getByLabel("Amount (SOL)").fill(A.walletSendTyped);
     await shot(page, "07b-send-wallet");
@@ -427,18 +583,35 @@ test(`2048bit extension: create, fund, send from the Wallet, deposit, send from 
     await shot(page, "07c-home-after-wallet-send");
   });
 
-  await test.step(`deposit ${A.depositTyped} SOL: opens the vault (key 0 signs once) and deposits; on chain the vault holds ${A.depositTyped} SOL + rent at key 1's root`, async () => {
+  await test.step(`deposit ${A.depositTyped} SOL from the first-run hint's Deposit: the screen says what opening locks in the vault (its rent, from the chain), and Max keeps the Wallet able to pay: after the vault's opening, the deposit and one vault send, the Wallet still holds at least its rent-exempt minimum (the chain refuses less), and at most that plus 20 fees; it opens the vault (key 0 signs once) and deposits; on chain the vault holds ${A.depositTyped} SOL + rent at key 1's root, Receive shows its address as a QR code, and the hint is gone`, async () => {
     await gentle();
-    await vaultCard.getByRole("button", { name: "Deposit" }).click();
+    await page.getByTestId("first-run-hint").getByRole("button", { name: "Deposit" }).click();
+    await expect(page.locator(".bar .title")).toHaveText("Deposit to your Vault");
+    const [balance, vaultRent, walletRent] = await Promise.all([
+      connection.getBalance(new PublicKey(wallet)),
+      connection.getMinimumBalanceForRentExemption(65),
+      connection.getMinimumBalanceForRentExemption(0),
+    ]);
+    await expect(page.getByTestId("opening-note")).toContainText(`Opening it keeps ${sol(vaultRent)} SOL locked in it for good.`);
+    await expect(page.getByTestId("available")).toHaveAttribute("data-lamports", String(balance));
+    const max = Number(await page.getByTestId("max").getAttribute("data-lamports"));
+    const keeps = balance - max - vaultRent - 3 * BASE_FEE; // after the opening, the deposit and one vault send, each one fee
+    expect(keeps).toBeGreaterThanOrEqual(walletRent);
+    expect(keeps).toBeLessThanOrEqual(walletRent + 20 * BASE_FEE);
+    await page.getByTestId("max").click();
+    await expect(page.getByLabel("Amount (SOL)")).toHaveValue(sol(max));
+    await plainWords(page);
     await page.getByLabel("Amount (SOL)").fill(A.depositTyped);
     await expect(page.getByTestId("cap-hint")).toHaveCount(0);
     await noAuditNoCap(page);
     await shot(page, "08-deposit");
     await page.getByRole("button", { name: "Deposit", exact: true }).click();
     await expect(vaultCard).toHaveAttribute("data-state", "open", { timeout: SPEND });
-    await expect(shownKey).toHaveAttribute("data-key", "1");
-    await vaultCard.getByRole("button", { name: "Receive" }).click();
-    vault = new PublicKey((await page.getByTestId("receive-address").textContent())!);
+    await expect(page.getByTestId("first-run-hint")).toHaveCount(0);
+    await expectKey(page, 1, keyRoot(1));
+    await action(page, "Receive").click();
+    await expect(page.getByTestId("receive-vault")).toContainText("Goes straight into your Vault.");
+    vault = new PublicKey(await receiveQr(page, "vault"));
     // The address shown is WinterWallet's vault address for these words (seeds: "winterwallet", root of key 0).
     expect(vault.equals(PublicKey.findProgramAddressSync([Buffer.from("winterwallet"), root(words, KEY_WALLET, 0, 0)], PROGRAM_ID)[0])).toBe(true);
     await noAuditNoCap(page);
@@ -448,6 +621,9 @@ test(`2048bit extension: create, fund, send from the Wallet, deposit, send from 
     expect(await connection.getBalance(vault)).toBe(A.deposit + rent);
     expect(await rootOnChain(vault)).toBe(keyRoot(1));
     await expect(page.getByTestId("vault-balance")).toHaveAttribute("data-lamports", String(A.deposit + rent));
+    await expect(page.getByTestId("total-balance")).toHaveAttribute("data-lamports", String((await connection.getBalance(new PublicKey(wallet))) + A.deposit + rent));
+    await plainWords(page);
+    expect(problems).toEqual([]);
     const [depositTx, createTx] = await connection.getSignaturesForAddress(vault, { limit: 2 });
     console.log(`vault ${vault.toBase58()} open: ${A.deposit + rent} lamports, root on chain = key 1's; create tx ${createTx?.signature}, deposit tx ${depositTx?.signature}`);
     await shot(page, "10-home-vault");
@@ -460,7 +636,7 @@ test(`2048bit extension: create, fund, send from the Wallet, deposit, send from 
       const BIG = 5 * SOL; // five times the old cap
       await fund(walletKey, BIG); // the practice Wallet gets enough for it: a local airdrop
       const [vaultBefore, walletBefore] = await Promise.all([connection.getBalance(vault), connection.getBalance(walletKey)]);
-      await vaultCard.getByRole("button", { name: "Deposit" }).click();
+      await action(page, "Deposit").click();
       await banner(page);
       await expect(page.getByTestId("cap-hint")).toHaveCount(0);
       await noAuditNoCap(page);
@@ -471,7 +647,7 @@ test(`2048bit extension: create, fund, send from the Wallet, deposit, send from 
       expect(await connection.getBalance(vault)).toBe(vaultBefore + BIG);
       expect(await connection.getBalance(walletKey)).toBe(walletBefore - BIG - BASE_FEE);
       expect(await rootOnChain(vault)).toBe(keyRoot(1)); // a deposit is not a spend: no key used
-      await expect(shownKey).toHaveAttribute("data-key", "1");
+      await expectKey(page, 1);
       const [depositTx] = await connection.getSignaturesForAddress(vault, { limit: 1 });
       console.log(`no cap: a deposit of ${BIG} lamports landed (tx ${depositTx?.signature}); vault ${vaultBefore} -> ${vaultBefore + BIG} lamports; the Wallet paid ${BIG} + ${BASE_FEE}`);
       await shot(page, "10b1-home-vault-5-sol");
@@ -488,9 +664,8 @@ test(`2048bit extension: create, fund, send from the Wallet, deposit, send from 
       ]);
       const amount = SOL; // 1 SOL, more than the old cap (gone since v0.1.2): only the vault rule may stop it
       expect(walletBefore).toBeGreaterThan(amount + BASE_FEE); // the Wallet could pay it: only the vault rule stops it
-      const sol = (l: number) => `${Math.floor(l / SOL)}.${String(l % SOL).padStart(9, "0")}`.replace(/\.?0+$/, "");
-      await page.getByTestId("wallet-card").getByRole("button", { name: "Send" }).click();
-      await expect(page.locator(".bar .title")).toHaveText("Send from wallet");
+      await action(page, "Send").click();
+      await expect(page.getByRole("radio", { name: "Wallet" })).toBeChecked();
       await page.getByLabel("To (Solana address)").fill(vault.toBase58());
       await page.getByLabel("Amount (SOL)").fill(sol(amount));
       await page.getByRole("button", { name: "Review", exact: true }).click();
@@ -519,7 +694,8 @@ test(`2048bit extension: create, fund, send from the Wallet, deposit, send from 
   await test.step("a vault send to the System Program (a reserved address the runtime makes read-only) is refused before signing: no review, nothing on chain, the root stays key 1's", async () => {
     await gentle();
     const historyBefore = (await connection.getSignaturesForAddress(vault)).length;
-    await vaultCard.getByRole("button", { name: "Send" }).click();
+    await action(page, "Send").click();
+    await fromVault(page);
     await page.getByLabel("To (Solana address)").fill(SystemProgram.programId.toBase58());
     await page.getByLabel("Amount (SOL)").fill(A.sendTyped);
     await page.getByRole("button", { name: "Review", exact: true }).click();
@@ -533,10 +709,23 @@ test(`2048bit extension: create, fund, send from the Wallet, deposit, send from 
     await page.getByRole("button", { name: "Back" }).click();
   });
 
-  await test.step(`send ${A.sendTyped} SOL from the vault (key 1): the receiver gets exactly ${A.sendTyped} SOL on chain; the popup's key advanced to the root the chain shows`, async () => {
+  await test.step(`send ${A.sendTyped} SOL from the vault (key 1), From: Vault on home's Send: what is available and Max are the vault's balance less its rent (both from the chain), in plain words; the receiver gets exactly ${A.sendTyped} SOL on chain; the key advanced to the root the chain shows (in the Vault's Details, where the key chain animates)`, async () => {
     await gentle();
     const before = await connection.getBalance(vault);
-    await vaultCard.getByRole("button", { name: "Send" }).click();
+    const rent = await connection.getMinimumBalanceForRentExemption(65);
+    await action(page, "Send").click();
+    // From the Wallet first: with the vault open, the Wallet's Max keeps what the vault's sends need: after it, the Wallet still pays one
+    // vault send and stays at or above its rent-exempt minimum (the chain refuses less), and keeps at most that plus 20 fees.
+    const [walletNow, walletRent] = await Promise.all([connection.getBalance(new PublicKey(wallet)), connection.getMinimumBalanceForRentExemption(0)]);
+    const walletMax = Number(await page.getByTestId("max").getAttribute("data-lamports"));
+    expect(walletNow - walletMax - BASE_FEE - BASE_FEE).toBeGreaterThanOrEqual(walletRent);
+    expect(walletNow - walletMax - BASE_FEE).toBeLessThanOrEqual(walletRent + 20 * BASE_FEE);
+    await expect(page.getByText("Max leaves a little SOL in your Wallet to pay your Vault's network fees.")).toBeVisible();
+    await fromVault(page);
+    await expect(page.getByTestId("available")).toHaveAttribute("data-lamports", String(before - rent));
+    await expect(page.getByTestId("max")).toHaveAttribute("data-lamports", String(before - rent));
+    await expect(page.getByText(`A small ${sol(rent)} SOL stays locked while the Vault is open.`)).toBeVisible();
+    await plainWords(page);
     const to = page.getByLabel("To (Solana address)");
     await to.fill(receiver.toBase58());
     // A one-time-key send cannot be undone: the whole address is in view, nothing scrolled out of the field.
@@ -548,15 +737,20 @@ test(`2048bit extension: create, fund, send from the Wallet, deposit, send from 
       expect(await rootOnChain(vault)).toBe(keyRoot(1)); // key 1 has not signed anything that landed
       expect(await connection.getBalance(receiver)).toBe(0);
     });
+    await plainWords(page);
     await shot(page, "11b-review-send");
     await confirm.click();
     await expect(vaultCard).toBeVisible({ timeout: SPEND });
-    // The picture of the rotation: the key animations held halfway (the old key burning, the next sliding in), then let go.
-    // Held, because on devnet the spend's wait outlasts the 320 ms animation and the picture showed only its end.
+    // The picture of the rotation, in the Vault's Details (last opened at key 1): the key animations held halfway (the old key
+    // burning, the next sliding in), then let go.
+    await vaultCard.getByRole("button", { name: "Details" }).click();
     const keyAnimations = page.locator(".key.burn, .key.arrive");
+    await expect(keyAnimations).toHaveCount(3);
     await keyAnimations.evaluateAll((keys) =>
       keys.flatMap((k) => k.getAnimations()).forEach((a) => (a.pause(), (a.currentTime = Number(a.effect!.getComputedTiming().duration) / 2))),
     );
+    // The sheet itself fully open in the picture: every other animation (the sheet sliding up, its backdrop) to its end.
+    await page.evaluate(() => document.getAnimations().forEach((a) => a.playState === "running" && a.finish()));
     await page.screenshot({ path: `${SCREENS}12-key-rotation.png` });
     await keyAnimations.evaluateAll((keys) => keys.flatMap((k) => k.getAnimations()).forEach((a) => a.finish()));
     expect(await connection.getBalance(receiver)).toBe(A.send);
@@ -567,8 +761,10 @@ test(`2048bit extension: create, fund, send from the Wallet, deposit, send from 
     const key = Number(await shownKey.getAttribute("data-key"));
     expect(keyRoot(key)).toBe(onChain);
     await expect(shownKey).toHaveText(`key ${key} of 2³² · root ${keyRoot(key).slice(0, 8)}…`); // the live root only, never the next one
+    await page.getByTestId("vault-details").getByRole("button", { name: "Close" }).click();
     const [sendTx] = await connection.getSignaturesForAddress(vault, { limit: 1 });
     console.log(`receiver ${receiver.toBase58()} got ${A.send} lamports (tx ${sendTx?.signature}); popup shows key ${key}, root on chain = key ${key}'s`);
+    await plainWords(page);
     await shot(page, "13-home-after-send");
   });
 
@@ -580,9 +776,46 @@ test(`2048bit extension: create, fund, send from the Wallet, deposit, send from 
     await shot(page, "14-activity");
   });
 
+  await test.step('the RPC answers 429 Too Many Requests to everything the extension asks (the browser\'s own interception of the background worker\'s requests): home says "Network busy, try again in a minute" and keeps its last balances, Activity and a Send review say the same, nothing is signed or sent and nothing in the popup throws; once the RPC answers again, home reads the chain again and the line goes', async () => {
+    const BUSY = "Network busy, try again in a minute";
+    const rpcOrigin = new URL(RPC).origin;
+    let refused = 0;
+    const tooMany = (url: URL) => url.origin === rpcOrigin;
+    await context.route(tooMany, (route) => {
+      refused++;
+      return route.fulfill({ status: 429, contentType: "application/json", body: '{"jsonrpc":"2.0","error":{"code":429,"message":"Too many requests"},"id":1}' });
+    });
+    const [vaultBefore, historyBefore] = await Promise.all([connection.getBalance(vault), connection.getSignaturesForAddress(vault).then((x) => x.length)]);
+    await page.locator("nav.tabs").getByRole("button", { name: "Home" }).click();
+    const toast = page.locator(".toast");
+    await expect(toast).toHaveText(BUSY, { timeout: 30_000 });
+    await expect(page.getByTestId("vault-balance")).toHaveAttribute("data-lamports", String(vaultBefore)); // the last balances stay
+    await shot(page, "22-network-busy");
+    await page.locator("nav.tabs").getByRole("button", { name: "Activity" }).click();
+    await expect(page.locator(".card").getByRole("alert")).toHaveText(BUSY, { timeout: 30_000 });
+    await page.locator("nav.tabs").getByRole("button", { name: "Home" }).click();
+    await action(page, "Send").click();
+    await page.getByLabel("To (Solana address)").fill(receiver.toBase58());
+    await page.getByLabel("Amount (SOL)").fill(A.walletSendTyped);
+    await page.getByRole("button", { name: "Review", exact: true }).click();
+    await expect(page.locator("form").getByRole("alert")).toHaveText(BUSY, { timeout: 30_000 });
+    await expect(page.getByTestId("review")).toHaveCount(0);
+    expect(refused).toBeGreaterThan(0);
+    await context.unroute(tooMany);
+    await page.getByRole("button", { name: "Back" }).click();
+    // A read asked before the RPC answered again ends within web3.js's own retries (7.5 s); then the next read of home works.
+    await page.waitForTimeout(9_000);
+    await expect(toast).toHaveCount(0, { timeout: 15_000 });
+    await expect(page.getByTestId("vault-balance")).toHaveAttribute("data-lamports", String(vaultBefore));
+    expect(await connection.getBalance(vault)).toBe(vaultBefore);
+    expect((await connection.getSignaturesForAddress(vault)).length).toBe(historyBefore);
+    expect(problems).toEqual([]);
+    console.log(`429: the RPC refused ${refused} requests; home, Activity and the Send review said "${BUSY}"; nothing sent; home read the chain again after`);
+  });
+
   await test.step("lock, then unlock: a wrong password is refused, the right one opens the wallet at key 2", async () => {
     await gentle();
-    await page.getByRole("button", { name: "Lock" }).click();
+    await page.locator("header.bar").getByRole("button", { name: "Lock" }).click();
     await expect(page.getByRole("button", { name: "Unlock" })).toBeVisible();
     await shot(page, "15-unlock");
     await page.getByLabel("Password").fill("not-the-password");
@@ -591,7 +824,8 @@ test(`2048bit extension: create, fund, send from the Wallet, deposit, send from 
     await expect(vaultCard).toHaveCount(0);
     await page.getByLabel("Password").fill(PASSWORD);
     await page.getByRole("button", { name: "Unlock" }).click();
-    await expect(shownKey).toHaveAttribute("data-key", "2", { timeout: READ });
+    await expect(vaultCard).toHaveAttribute("data-state", "open", { timeout: READ });
+    await expectKey(page, 2);
   });
   await context.close();
 
@@ -618,6 +852,7 @@ test(`2048bit extension: create, fund, send from the Wallet, deposit, send from 
   await test.step("restore on a fresh browser profile from the recovery phrase, pasted into one box on one screen: the same Wallet, the vault found at key 2 (the root on chain), and key 2's failed send found in the vault's history: it waits at key 2 and is the only thing key 2 will ever send", async () => {
     await gentle();
     ({ context, page, popup } = await launch({ reducedMotion: "reduce" }));
+    watch(page);
     await page.getByRole("button", { name: "I already have a wallet" }).click();
     await banner(page);
     await expect(page.getByTestId("mainnet-words")).toHaveCount(MAINNET ? 1 : 0);
@@ -640,34 +875,43 @@ test(`2048bit extension: create, fund, send from the Wallet, deposit, send from 
     const card = page.getByTestId("vault-card");
     await expect(card).toHaveAttribute("data-state", "open", { timeout: SPEND });
     await expect(page.getByTestId("backup-due")).toHaveCount(0); // a restored phrase was typed in: no "Back up your recovery phrase"
-    const key = Number(await page.getByTestId("vault-key").getAttribute("data-key"));
-    expect(key).toBe(2);
+    const key = 2;
+    await expectKey(page, key, keyRoot(key));
     expect(keyRoot(key)).toBe(await rootOnChain(vault));
     // prefers-reduced-motion: no screen animation, balances shown at once
     expect(await page.locator(".screen").evaluate((el) => getComputedStyle(el).animationDuration)).toBe("0s");
     const lamports = await connection.getBalance(vault);
     expect(await page.getByTestId("vault-balance").textContent()).toBe(`${(Math.floor(lamports / 1e5) / 1e4).toFixed(4)} SOL`);
-    await page.getByTestId("wallet-card").getByRole("button", { name: "Receive" }).click();
-    await expect(page.getByTestId("receive-address")).toHaveText(wallet);
+    await action(page, "Receive").click();
+    await receiveQr(page, "wallet", wallet);
     await page.getByRole("button", { name: "Back" }).click();
     console.log(`restored on a fresh profile: wallet ${wallet} (same), vault at key ${key}`);
     await shot(page, "17-home-restored");
     // Key 2's failed send, imported from the chain: waiting at key 2, Send kept.
     await expect(page.getByTestId("vault-waiting")).toBeVisible({ timeout: READ });
-    await expect(page.getByTestId("vault-key")).toHaveAttribute("data-key", "2");
-    await expect(page.getByTestId("vault-card").getByRole("button", { name: "Send" })).toBeVisible();
+    await expect(page.getByTestId("vault-waiting")).toHaveText("A send from your Vault has not arrived yet. Your next Vault action sends it first, exactly as it was signed.");
+    await plainWords(page);
+    await expectKey(page, 2);
+    await expect(action(page, "Send")).toBeVisible();
     await shot(page, "18-home-waiting");
   });
 
-  await test.step(`send all from the restored vault: the waiting key-2 send goes out first (the same signature that failed on chain, its own receiver gets exactly ${A.lostText} SOL), then key 3 closes; every lamport above the rent reaches the receiver, the account stays closed for ever with the rent, its address is never shown again`, async () => {
+  await test.step(`send all ("Empty and close this Vault", its own tick box with its warning) from the restored vault: Vault Max is the balance less the rent and less the waiting send (all from the chain); the waiting key-2 send goes out first (the same signature that failed on chain, its own receiver gets exactly ${A.lostText} SOL), then key 3 closes; every lamport above the rent reaches the receiver, the account stays closed for ever with the rent, its address is never shown again`, async () => {
     await gentle();
     const card = page.getByTestId("vault-card");
     const all = await connection.getBalance(vault);
     const rent = await connection.getMinimumBalanceForRentExemption(65);
     const before = await connection.getBalance(receiver);
-    await card.getByRole("button", { name: "Send" }).click();
+    await action(page, "Send").click();
+    await fromVault(page);
+    await expect(page.getByTestId("send-waiting")).toBeVisible();
+    await expect(page.getByTestId("max")).toHaveAttribute("data-lamports", String(all - rent - lost));
     await page.getByLabel("To (Solana address)").fill(receiver.toBase58());
-    await page.getByLabel(/Send all/).check();
+    await expect(page.getByTestId("close-warning")).toHaveCount(0);
+    await page.getByLabel(/Empty and close this Vault/).check();
+    await expect(page.getByTestId("close-warning")).toContainText("Closing is for good");
+    await expect(page.getByLabel("Amount (SOL)")).toHaveCount(0);
+    await plainWords(page);
     await shot(page, "19-send-all");
     // Two transactions, each with the Wallet's one signature: key 2's waiting send first, then key 3's close.
     const confirm = await review(page, { to: receiver, lamports: all - lost - rent, fee: 2 * BASE_FEE, key: "3", wallet, waitingKey: 2 }, async () => {
@@ -691,22 +935,31 @@ test(`2048bit extension: create, fund, send from the Wallet, deposit, send from 
     const message = tx!.transaction.message;
     const advance = message.compiledInstructions.find((ix) => message.staticAccountKeys[ix.programIdIndex]!.equals(PROGRAM_ID));
     expect(hex(advance!.data.subarray(1, 769))).toBe(lostSignature);
-    await expect(card.getByRole("button", { name: "Receive" })).toHaveCount(0);
+    await action(page, "Receive").click();
+    await expect(page.getByTestId("receive-vault")).toContainText("Closed. Your next deposit opens a new one.");
+    await expect(page.getByTestId("receive-vault").getByRole("button")).toHaveCount(0); // no address, no Copy, no QR
+    await page.getByRole("button", { name: "Back" }).click();
     console.log(`send all: the waiting key-2 send landed first with the signature that had failed on chain (${keyTwoTx!.signature}), ${lostTo.toBase58()} +${lost}; receiver +${all - lost - rent} lamports; vault account closed with ${rent} lamports of rent (tx ${closeTx!.signature})`);
-    await expect(card.getByTestId("vault-closed")).toContainText("new vault (vault 1) at a new address");
+    await expect(card.getByTestId("vault-closed")).toHaveText("Closed. Your next deposit opens a new one.");
+    await expect(page.getByTestId("first-run-hint")).toContainText("Move SOL into your Vault to protect it");
+    await card.getByRole("button", { name: "Details" }).click();
+    await expect(page.getByTestId("vault-closed-details")).toContainText("new vault (vault 1) at a new address");
+    await page.getByTestId("vault-details").getByRole("button", { name: "Close" }).click();
+    await plainWords(page);
     await shot(page, "20-home-closed");
   });
 
   await test.step(`after Close, a deposit of ${A.sendTyped} SOL opens the next vault (vault 1) at a new address: its keys are vault 1's, the closed vault stays closed`, async () => {
     await gentle();
     const card = page.getByTestId("vault-card");
-    await card.getByRole("button", { name: "Deposit" }).click();
+    await action(page, "Deposit").click();
+    await expect(page.getByTestId("opening-note")).toContainText("Your last Vault is closed, so this deposit opens a new one at a new address.");
     await page.getByLabel("Amount (SOL)").fill(A.sendTyped);
     await page.getByRole("button", { name: "Deposit", exact: true }).click();
     await expect(card).toHaveAttribute("data-state", "open", { timeout: SPEND });
-    await expect(page.getByTestId("vault-key")).toHaveAttribute("data-key", "1");
-    await card.getByRole("button", { name: "Receive" }).click();
-    const second = new PublicKey((await page.getByTestId("receive-address").textContent())!);
+    await expectKey(page, 1, keyRoot(1, 1));
+    await action(page, "Receive").click();
+    const second = new PublicKey(await receiveQr(page, "vault"));
     expect(second.equals(PublicKey.findProgramAddressSync([Buffer.from("winterwallet"), root(words, KEY_WALLET, 1, 0)], PROGRAM_ID)[0])).toBe(true);
     expect(second.equals(vault)).toBe(false);
     await page.getByRole("button", { name: "Back" }).click();
@@ -734,8 +987,8 @@ test(`2048bit extension: create, fund, send from the Wallet, deposit, send from 
       ]);
     const before = await state();
     expect(before[1]).toBeGreaterThan(A.walletSend + BASE_FEE); // the Wallet could pay it: only the closed-vault rule stops it
-    await page.getByTestId("wallet-card").getByRole("button", { name: "Send" }).click();
-    await expect(page.locator(".bar .title")).toHaveText("Send from wallet");
+    await action(page, "Send").click();
+    await expect(page.getByRole("radio", { name: "Wallet" })).toBeChecked();
     await page.getByLabel("To (Solana address)").fill(vault.toBase58());
     await page.getByLabel("Amount (SOL)").fill(A.walletSendTyped);
     await page.getByRole("button", { name: "Review", exact: true }).click();
@@ -760,6 +1013,58 @@ test(`2048bit extension: create, fund, send from the Wallet, deposit, send from 
     expect(await rootOnChain(second)).toBe(keyRoot(1, 1));
     console.log(`wallet send to the closed vault 0 ${vault.toBase58()}: refused by the worker on the review and on walletSend, and vault 1's send and send all to it too; no transaction`);
     await page.getByRole("button", { name: "Back" }).click();
+  });
+
+  await test.step("Max lands on chain and keeps the fee reserve: Deposit's Max into the open vault 1 lands (the vault gains exactly Max, and the Wallet keeps at least its rent-exempt minimum and a vault send's fee); then From: Vault, Max sends exactly the vault's balance less its rent (the chain's numbers), its fee paid by what the Wallet kept; the Wallet's Max is then 0: what is left is the vault's fee reserve", async () => {
+    await gentle();
+    const walletKey = new PublicKey(wallet);
+    const card = page.getByTestId("vault-card");
+    const second = PublicKey.findProgramAddressSync([Buffer.from("winterwallet"), root(words, KEY_WALLET, 1, 0)], PROGRAM_ID)[0];
+    const [walletRent, rent, w0, v0] = await Promise.all([
+      connection.getMinimumBalanceForRentExemption(0),
+      connection.getMinimumBalanceForRentExemption(65),
+      connection.getBalance(walletKey),
+      connection.getBalance(second),
+    ]);
+    await action(page, "Deposit").click();
+    await expect(page.getByTestId("opening-note")).toHaveCount(0); // vault 1 is open: this deposit opens nothing
+    const max = Number(await page.getByTestId("max").getAttribute("data-lamports"));
+    expect(max).toBeGreaterThan(0);
+    await page.getByTestId("max").click();
+    await expect(page.getByLabel("Amount (SOL)")).toHaveValue(sol(max));
+    await page.getByRole("button", { name: "Deposit", exact: true }).click();
+    await expect(page.getByTestId("vault-balance")).toHaveAttribute("data-lamports", String(v0 + max), { timeout: SPEND });
+    expect(await connection.getBalance(second)).toBe(v0 + max);
+    const w1 = await connection.getBalance(walletKey);
+    expect(w1).toBe(w0 - max - BASE_FEE);
+    expect(w1 - BASE_FEE).toBeGreaterThanOrEqual(walletRent); // it can still pay a vault send and stay rent-exempt
+    const to = Keypair.generate().publicKey;
+    await action(page, "Send").click();
+    await fromVault(page);
+    await expect(page.getByTestId("max")).toHaveAttribute("data-lamports", String(v0 + max - rent));
+    await page.getByLabel("To (Solana address)").fill(to.toBase58());
+    await page.getByTestId("max").click();
+    await expect(page.getByLabel("Amount (SOL)")).toHaveValue(sol(v0 + max - rent));
+    const confirm = await review(page, { to, lamports: v0 + max - rent, fee: BASE_FEE, key: "1", wallet }, async () => {
+      expect(await connection.getBalance(to)).toBe(0);
+      expect(await connection.getBalance(second)).toBe(v0 + max);
+    });
+    await confirm.click();
+    await expect(page.getByTestId("vault-balance")).toHaveAttribute("data-lamports", String(rent), { timeout: SPEND });
+    expect(await connection.getBalance(to)).toBe(v0 + max - rent);
+    expect(await connection.getBalance(second)).toBe(rent);
+    expect(await rootOnChain(second)).toBe(keyRoot(2, 1));
+    const w2 = await connection.getBalance(walletKey);
+    expect(w2).toBe(w1 - BASE_FEE);
+    expect(w2).toBeGreaterThanOrEqual(walletRent);
+    await action(page, "Send").click();
+    await expect(page.getByRole("radio", { name: "Wallet" })).toBeChecked();
+    await expect(page.getByTestId("max")).toHaveAttribute("data-lamports", "0");
+    await expect(page.getByTestId("max")).toBeDisabled();
+    await page.getByRole("button", { name: "Back" }).click();
+    await expect(card).toHaveAttribute("data-state", "open");
+    expect(problems).toEqual([]);
+    console.log(`Max: deposit ${max} lamports into vault 1 landed (the Wallet kept ${w1}); vault Max sent ${v0 + max - rent} lamports to ${to.toBase58()}, the vault kept its rent ${rent}; the Wallet kept ${w2} (rent-exempt minimum ${walletRent})`);
   });
   await context.close();
 });

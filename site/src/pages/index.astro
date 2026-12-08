@@ -6,17 +6,18 @@ import '../site.css';
 import font from '@fontsource-variable/plus-jakarta-sans/files/plus-jakarta-sans-latin-wght-normal.woff2?url';
 import extension from '../../../extension/package.json';
 import CopyButton from '../components/CopyButton.astro';
+import Footer from '../components/Footer.astro';
 import LivePanel from '../components/LivePanel.astro';
 import { BRAND, DESCRIPTOR } from '../brand';
-import { LIMITS, MAINNET_LIMITS, TRUE_SENTENCE } from '../honest';
+import { LIMITS, LIMITS_TITLE, MAINNET_LIMITS, TRUE_SENTENCE } from '../honest';
 import { TILE_SVG } from '../tile';
+import { PROMPT, VERIFY, askLink } from '../verify';
 import { SCREENS } from '../../scripts/screens.mjs';
 
 // This build's network (network.mjs: clusters.json + SITE_NETWORK).
 const NET = __NETWORK__;
 const LABEL = NET.label;
 const limits = NET.mainnet ? MAINNET_LIMITS : LIMITS;
-const labelC = LABEL.split(/(?<=\.) /)[2];
 // scripts/copy-extension-zip.mjs puts this network's built extension here before the build, if there is one.
 const ZIP = 'public/2048bit-extension.zip';
 const zipReady = existsSync(ZIP);
@@ -28,8 +29,8 @@ const sol = NET.mainnet ? 'SOL' : 'test SOL';
 const ALT: Record<string, string> = {
   '02-create-password': 'The extension: set a password for this device.',
   '04b-settings-phrase': 'The extension: your recovery phrase, its words blurred in this picture.',
-  '10-home-vault': 'The extension: home, with the Wallet that pays fees and the Vault on one-time keys.',
-  '11-send': 'The extension: send from the vault; one-time key 1 signs, then key 2 takes over.',
+  '10-home-vault': 'The extension: home, with the total balance, Receive, Send and Deposit, and the Wallet and Vault rows.',
+  '11-send': 'The extension: send from the Vault, with the amount available and Max.',
 };
 const shots = await Promise.all(
   SCREENS.map(async (name) => {
@@ -39,6 +40,8 @@ const shots = await Promise.all(
 );
 // A 4-point sparkle for the hero's stickers.
 const SPARK = 'M12 1c.6 5.4 2.6 8.4 11 11-8.4 2.6-10.4 5.6-11 11-.6-5.4-2.6-8.4-11-11 8.4-2.6 10.4-5.6 11-11z';
+// The "opens in a new tab" arrow.
+const OUT = 'M8 16 16 8M9.5 8H16v6.5';
 ---
 <!doctype html>
 <html lang="en">
@@ -62,7 +65,7 @@ const SPARK = 'M12 1c.6 5.4 2.6 8.4 11 11-8.4 2.6-10.4 5.6-11 11-.6-5.4-2.6-8.4-
           <a href="#how">How it works</a>
           <a href="#install">Install</a>
           <a href="#live">Live on {NET.name}</a>
-          <a href="#limits">Limits</a>
+          <a href="#limits">Good to know</a>
         </nav>
         {zipReady
           ? <a class="btn lilac nav-dl" href="/2048bit-extension.zip" download>Download</a>
@@ -159,11 +162,58 @@ const SPARK = 'M12 1c.6 5.4 2.6 8.4 11 11-8.4 2.6-10.4 5.6-11 11-.6-5.4-2.6-8.4-
         </div>
       </section>
 
-      <LivePanel>
-        {/* Hidden until the live panel reads our program as immutable and byte for byte the pinned build. */}
-        <h3 id="protects-title" data-ours-only hidden>What it protects</h3>
-        <p class="protects" data-ours-only hidden>{TRUE_SENTENCE}</p>
-      </LivePanel>
+      <LivePanel />
+
+      {/* What it protects: a card of its own, hidden (with the True sentence in it) until the live panel reads our
+          program as immutable and byte for byte the pinned build. Its shield draws itself as the card comes into view. */}
+      <section id="protects" class="section" aria-labelledby="protects-title" data-ours-only hidden>
+        <div class="wrap">
+          <div class="card protect" data-reveal>
+            <span class="shield-tile" aria-hidden="true">
+              <svg class="shield" viewBox="0 0 48 48">
+                <path pathLength="1" d="M24 4.5 9.5 10v11.2c0 9.6 6.1 17.6 14.5 21.3 8.4-3.7 14.5-11.7 14.5-21.3V10z" />
+                <path pathLength="1" d="M19.5 23v-3.2a4.5 4.5 0 0 1 9 0V23" />
+                <path pathLength="1" d="M18 23h12a1.5 1.5 0 0 1 1.5 1.5v7A1.5 1.5 0 0 1 30 33H18a1.5 1.5 0 0 1-1.5-1.5v-7A1.5 1.5 0 0 1 18 23z" />
+                <path pathLength="1" d="M24 26.8v2.4" />
+              </svg>
+            </span>
+            <div>
+              <h2 id="protects-title">What it protects</h2>
+              <p class="protects" data-ours-only hidden>{TRUE_SENTENCE}</p>
+              <p class="checked">Shown because the live check above reads our program as immutable and byte for byte our published build.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Mainnet only: the claims (src/verify.ts) are about the mainnet beta. */}
+      {VERIFY && (
+        <section id="verify" class="section" aria-labelledby="verify-title">
+          <div class="wrap">
+            <h2 id="verify-title" data-reveal>Verify with your AI</h2>
+            <p class="intro" data-reveal>
+              Ask an AI assistant to check our claims for itself, against Solana mainnet, the download and the source code.
+              The prompt lists each claim with a way to check it.
+            </p>
+            <div class="card verify" data-reveal>
+              <div class="verify-actions">
+                <CopyButton name="verification prompt" label="Copy verification prompt" from="#verify-prompt" />
+                <a class="btn quiet" href={askLink('https://claude.ai/new')} target="_blank" rel="noreferrer">
+                  Ask Claude<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d={OUT} /></svg><span class="sr-only"> (opens in a new tab)</span>
+                </a>
+                <a class="btn quiet" href={askLink('https://chatgpt.com/')} target="_blank" rel="noreferrer">
+                  Ask ChatGPT<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d={OUT} /></svg><span class="sr-only"> (opens in a new tab)</span>
+                </a>
+              </div>
+              <details>
+                <summary>Read the prompt</summary>
+                <pre id="verify-prompt">{PROMPT}</pre>
+              </details>
+              <p class="files">The same claims as files, made when this site is built: <a href="/verify.txt">verify.txt</a> and <a href="/verify.json">verify.json</a>.</p>
+            </div>
+          </div>
+        </section>
+      )}
 
       <section id="limits" class="section limits" aria-labelledby="limits-title">
         <div class="wrap">
@@ -172,18 +222,18 @@ const SPARK = 'M12 1c.6 5.4 2.6 8.4 11 11-8.4 2.6-10.4 5.6-11 11-.6-5.4-2.6-8.4-
             <p class="label">{LABEL}</p>
             <p>
               {NET.mainnet
-                ? 'This is real SOL. Start small, and read what it does not protect.'
-                : 'This build runs on devnet, with test SOL that has no value. Read what it does not protect.'}
+                ? 'This is real SOL. Start small, and read the tips below.'
+                : 'This build runs on devnet, with test SOL that has no value. Read the tips below.'}
             </p>
           </div>
-          <h2 id="limits-title" data-reveal>What it does not protect</h2>
+          <h2 id="limits-title" data-reveal>{LIMITS_TITLE}</h2>
           <p class="intro" data-reveal>{NET.mainnet ? 'Read these before you put real SOL in it.' : 'Read these before you use it, even on devnet.'}</p>
           <ol class="card list" data-reveal>
             {limits.map((limit) => (
               <li>
                 <span>
                   {limit}
-                  {limit.startsWith('The live program can be changed') && <span class="note" data-ours-only hidden>Not for our own {NET.name} copy, which the extension uses: its upgrade key was removed for good (see the live check above).</span>}
+                  {limit === LIMITS[2] && <span class="note" data-ours-only hidden>Not for our own {NET.name} copy, which the extension uses: its upgrade key was removed for good (see the live check above).</span>}
                 </span>
               </li>
             ))}
@@ -192,18 +242,7 @@ const SPARK = 'M12 1c.6 5.4 2.6 8.4 11 11-8.4 2.6-10.4 5.6-11 11-.6-5.4-2.6-8.4-
       </section>
     </main>
 
-    <footer class="foot">
-      <div class="wrap wide">
-        <a class="brand" href="#top"><img class="mark" src="/quanto-tile.svg" alt="" width="28" height="28" />{BRAND}</a>
-        <p>{BRAND} · {DESCRIPTOR}. {labelC}</p>
-        <p>
-          Built on <a href="https://github.com/blueshift-gg/winterwallet" rel="noreferrer">WinterWallet</a> (MIT licence) by its
-          authors. Our copy has its own program id and four small fixes from our own review of the program.
-        </p>
-        <p>No tracking and no cookies. This page loads nothing from other sites; only the live panel talks to a Solana {NET.name} RPC ({new URL(NET.rpc).host}).</p>
-        <p>Type: Plus Jakarta Sans, served from this site under the <a href="/plus-jakarta-sans-OFL.txt">SIL Open Font License</a>.</p>
-      </div>
-    </footer>
+    <Footer home="#top" />
 
     <script>
       // The page's micro-animations follow what the visitor does. Each one is a class or a data-state that site.css
@@ -256,7 +295,7 @@ const SPARK = 'M12 1c.6 5.4 2.6 8.4 11 11-8.4 2.6-10.4 5.6-11 11-.6-5.4-2.6-8.4-
             return;
           }
           button.dataset.state = 'copied';
-          said.textContent = `Copied ${text}`;
+          said.textContent = button.dataset.said ?? `Copied ${text}`;
           clearTimeout(back);
           back = window.setTimeout(() => delete button.dataset.state, 1600);
         });
@@ -274,22 +313,55 @@ const SPARK = 'M12 1c.6 5.4 2.6 8.4 11 11-8.4 2.6-10.4 5.6-11 11-.6-5.4-2.6-8.4-
 
       // Scroll reveal: once the visitor scrolls, each part still below the screen waits faded and 16 px low
       // (.reveal-wait) and fades and rises in as it comes into view. Nothing is hidden before the first scroll, so the
-      // page as it loads (and with no JavaScript, or with reduced motion) shows everything.
+      // page as it loads (and with no JavaScript, or with reduced motion) shows everything. A part not shown yet (the
+      // "What it protects" card before the live check backs it) waits too, and comes in once it shows and is in view.
+      // Parts that come into view together come in one after another: each one --k steps after the one before it in its
+      // list (site.css: 70 ms a step for the fade; the How it works steps then light up in turn).
       if (!quiet.matches && 'IntersectionObserver' in window) {
         const seen = new IntersectionObserver((entries) => {
+          const next = new Map<Element | null, number>();
           for (const e of entries) {
             if (!e.isIntersecting) continue;
-            e.target.classList.remove('reveal-wait');
-            seen.unobserve(e.target);
+            const el = e.target as HTMLElement;
+            const k = next.get(el.parentElement) ?? 0;
+            next.set(el.parentElement, k + 1);
+            el.style.setProperty('--k', String(k));
+            el.classList.remove('reveal-wait');
+            seen.unobserve(el);
           }
         }, { rootMargin: '0px 0px -6% 0px' });
         addEventListener('scroll', () => {
           for (const el of document.querySelectorAll<HTMLElement>('[data-reveal]')) {
-            if (el.getBoundingClientRect().top < innerHeight) continue; // on screen or above it: it stays as it is
+            // On screen or above it: it stays as it is.
+            if (el.getClientRects().length && el.getBoundingClientRect().top < innerHeight) continue;
             el.classList.add('reveal-wait');
             seen.observe(el);
           }
         }, { once: true, passive: true });
+      }
+
+      // Magnetic buttons: with a mouse (a fine pointer), the main buttons lean toward it, up to 4 px at their edge, and
+      // settle back when it leaves (--mx and --my; site.css moves them with translate).
+      if (!quiet.matches && matchMedia('(pointer: fine)').matches) {
+        for (const el of document.querySelectorAll<HTMLElement>('.hero .btn.primary[href], .hero .btn.second, .top .nav-dl')) {
+          let [mx, my] = [0, 0];
+          el.classList.add('magnet');
+          el.addEventListener('pointermove', (e) => {
+            const r = el.getBoundingClientRect(); // includes the lean itself, taken off below
+            let x = (e.clientX - (r.left - mx + r.width / 2)) / (r.width / 2);
+            let y = (e.clientY - (r.top - my + r.height / 2)) / (r.height / 2);
+            const far = Math.hypot(x, y);
+            if (far > 1) [x, y] = [x / far, y / far];
+            [mx, my] = [x * 4, y * 4];
+            el.style.setProperty('--mx', `${mx.toFixed(2)}px`);
+            el.style.setProperty('--my', `${my.toFixed(2)}px`);
+          });
+          el.addEventListener('pointerleave', () => {
+            [mx, my] = [0, 0];
+            el.style.removeProperty('--mx');
+            el.style.removeProperty('--my');
+          });
+        }
       }
     </script>
   </body>

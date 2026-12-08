@@ -1,0 +1,27 @@
+---
+// The footer of every page: the name, where the program comes from, what the site loads, and the links to the privacy
+// page and the source code. `home` is where the small logo links (the top of the page on the home page, else "/").
+import { BRAND, DESCRIPTOR } from '../brand';
+import { SOURCE_URL } from '../links';
+
+interface Props {
+  home: string;
+}
+const { home } = Astro.props;
+// This build's network (network.mjs: clusters.json + SITE_NETWORK).
+const NET = __NETWORK__;
+const labelC = NET.label.split(/(?<=\.) /)[2];
+---
+<footer class="foot">
+  <div class="wrap wide">
+    <a class="brand" href={home}><img class="mark" src="/quanto-tile.svg" alt="" width="28" height="28" />{BRAND}</a>
+    <p>{BRAND} · {DESCRIPTOR}. {labelC}</p>
+    <p>
+      Built on <a href="https://github.com/blueshift-gg/winterwallet" rel="noreferrer">WinterWallet</a> (MIT licence) by its
+      authors. Our copy has its own program id and security fixes from our own review of the program, each listed in <a href="https://github.com/quanto-wallet/quanto/blob/main/docs/CHANGES-FROM-UPSTREAM.md" rel="noreferrer">the changes from upstream</a>.
+    </p>
+    <p>No tracking and no cookies. This site loads nothing from other sites; only the live panel on its home page talks to a Solana {NET.name} RPC ({new URL(NET.rpc).host}).</p>
+    <p>Type: Plus Jakarta Sans, served from this site under the <a href="/plus-jakarta-sans-OFL.txt">SIL Open Font License</a>.</p>
+    <p class="foot-links"><a href="/privacy">Privacy</a><span aria-hidden="true"> · </span><a href={SOURCE_URL} rel="noreferrer">Source code</a></p>
+  </div>
+</footer>

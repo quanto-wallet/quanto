@@ -1,7 +1,11 @@
 // The build's network: devnet by default, mainnet beta with WXT_NETWORK=mainnet. Expected values are the project's decisions
 // (the program ids; the labels without "unaudited" or a cap, the badge "Mainnet beta"; no deposit cap) and the
 // chains' own genesis hashes (`solana genesis-hash` against api.devnet / api.mainnet-beta, read 7 Dec 2026 ~16:50 UTC).
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import clusters from "../../clusters.json" with { type: "json" };
 import { assertGenesis, csp, pickCluster } from "../lib/cluster";
 import { LIMITS, TRUE_SENTENCE } from "../lib/words";
 
@@ -69,6 +73,38 @@ describe("the manifest's description is the network's label (what the Chrome sto
       const config = (await import("../wxt.config")).default as { manifest: { description: string } };
       expect(config.manifest.description, network).toBe(label);
     }
+  });
+});
+
+describe("the manifest Chrome and the Chrome Web Store read (developer.chrome.com: manifest description, minimum_chrome_version, icons)", () => {
+  afterEach(() => void vi.unstubAllEnvs());
+  it("both networks: a description of at most 132 characters, minimum_chrome_version 109 (the first Chrome with the offscreen API the clipboard clear uses), and icons 16, 32, 48 and 128 from design/icons", async () => {
+    for (const network of ["devnet", "mainnet"]) {
+      vi.stubEnv("WXT_NETWORK", network);
+      vi.stubEnv("WXT_MAINNET_RPC", "");
+      vi.stubEnv("WXT_PRACTICE_RPC", "");
+      vi.resetModules();
+      const config = (await import("../wxt.config")).default as { manifest: { description: string; minimum_chrome_version?: string; icons: Record<string, string> } };
+      expect(config.manifest.description.length, network).toBeLessThanOrEqual(132);
+      expect(config.manifest.minimum_chrome_version, network).toBe("109");
+      expect(Object.keys(config.manifest.icons).sort((a, b) => Number(a) - Number(b)), network).toEqual(["16", "32", "48", "128"]);
+      for (const size of [16, 32, 48, 128]) {
+        // design/icons holds a real PNG of that size for each (the build copies it to the manifest's path).
+        const png = readFileSync(new URL(`../../design/icons/icon-${size}.png`, import.meta.url));
+        expect([png.readUInt32BE(16), png.readUInt32BE(20)], `icon-${size}.png`).toEqual([size, size]);
+      }
+    }
+  });
+});
+
+describe("clusters.json names only files the public repository has", () => {
+  it("every repository path in it (program.source and the note) is a tracked file", () => {
+    const text = JSON.stringify(clusters);
+    const paths = [...text.matchAll(/\b[\w.-]+(?:\/[\w.-]+)+\.(?:md|json|ts|rs|so)\b/g)].map((m) => m[0]);
+    expect(paths.length, "clusters.json says where the program's changes are described").toBeGreaterThan(0);
+    const tracked = new Set(execFileSync("git", ["-C", fileURLToPath(new URL("../..", import.meta.url)), "ls-files"], { encoding: "utf8" }).split("\n"));
+    for (const path of paths) expect(tracked.has(path), path).toBe(true);
+    expect(clusters.program.source).toMatch(/^WinterWallet 672fc678\b/);
   });
 });
 

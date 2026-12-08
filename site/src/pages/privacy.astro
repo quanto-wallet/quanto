@@ -1,0 +1,91 @@
+---
+// /privacy: what the extension and this site do with your data, in plain words. Same look and font as the home page,
+// and, like it, nothing loaded from other sites. The RPC named is this build's (network.mjs); the site tests check that
+// the extension the site serves allows that same host and no other.
+import '../../../design/tokens.css';
+import '../site.css';
+import font from '@fontsource-variable/plus-jakarta-sans/files/plus-jakarta-sans-latin-wght-normal.woff2?url';
+import Footer from '../components/Footer.astro';
+import { BRAND } from '../brand';
+import { TILE_SVG } from '../tile';
+
+// This build's network (network.mjs: clusters.json + SITE_NETWORK).
+const NET = __NETWORK__;
+const host = new URL(NET.rpc).host;
+const UPDATED = '8 December 2026';
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Privacy · {BRAND}</title>
+    <meta name="description" content={`How ${BRAND} handles your data: your keys stay on your device, and we collect nothing.`} />
+    <meta name="theme-color" content="#F3F1FE" />
+    <meta name="color-scheme" content="light" />
+    <meta name="referrer" content="no-referrer" />
+    <link rel="icon" href="/quanto-tile.svg" type="image/svg+xml" />
+    <link rel="preload" href={font} as="font" type="font/woff2" crossorigin />
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="top">
+      <div class="wrap wide bar">
+        <a class="brand" href="/"><span class="mark" aria-hidden="true" set:html={TILE_SVG} />{BRAND}</a>
+      </div>
+    </header>
+
+    <main id="main" class="section doc">
+      <div class="wrap">
+        <h1>Privacy</h1>
+        <p class="intro">What the {BRAND} extension and this site do with your data.</p>
+        <div class="card">
+          <h2>Your keys stay on your device</h2>
+          <p>
+            Your recovery phrase and keys are made and kept on your device. The extension stores the recovery phrase in
+            Chrome's storage for extensions, encrypted with your password (AES-256-GCM); the password itself is not
+            stored. None of them ever leaves your device and we have no copy, so we cannot recover a lost phrase or password.
+          </p>
+
+          <h2>We collect nothing</h2>
+          <p>
+            No analytics, no cookies, no ads, no accounts, and no servers of ours. Neither the extension nor this site sends
+            us anything, and we sell or share no data. The extension does not read the web pages you visit, your browsing
+            history or your clipboard.
+          </p>
+
+          <h2>Who your browser talks to</h2>
+          <p>
+            The extension and this site's live panel talk only to a Solana {NET.name} RPC ({host}): the extension to read
+            balances and send transactions you approve, the live panel to read our program's status. Like any web server,
+            that RPC provider sees your IP address and the public addresses asked about. It never receives your recovery
+            phrase, keys or password. Transactions you send are public on the Solana blockchain for good.
+          </p>
+          <p>
+            This site is plain files on a static web host, which, like any web host, sees your IP address when it serves
+            a page.
+          </p>
+
+          <h2>Copied secrets</h2>
+          <p>If you copy your recovery phrase or a private key, the extension empties the clipboard 60 seconds later.</p>
+
+          <h2>Removing your data</h2>
+          <p>Removing the extension deletes everything it stored on your device. What is on the blockchain stays there.</p>
+
+          <h2>Links to other sites</h2>
+          <p>
+            Links to other sites open only when you click them, and tell them nothing about where you came from.
+            {NET.mainnet && ' "Ask Claude" and "Ask ChatGPT" put the verification prompt, which holds only public facts, in the address of the page they open.'}
+          </p>
+
+          <h2>Contact</h2>
+          <p>Questions about privacy: <strong>CONTACT_EMAIL_TBD</strong>. If anything here changes, this page changes first, with a new date.</p>
+          <p class="updated">Last updated {UPDATED}.</p>
+        </div>
+        <p class="back"><a href="/">Back to the home page</a></p>
+      </div>
+    </main>
+
+    <Footer home="/" />
+  </body>
+</html>

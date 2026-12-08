@@ -2,18 +2,21 @@
 // A copy button. It copies `text`, or the text of the element `from` (a CSS selector) at the moment of the click,
 // so the live panel's address copies whatever address the panel shows. On a copy the icon's two sheets fold into a
 // check and "Copy" slides up to "Copied" (site.css .copy); the page's script does the copying (index.astro).
+// With `label`, the button shows those words instead of "Copy", is larger, and tells a screen reader "Copied the
+// <name>" rather than reading the copied text back.
 interface Props {
   name: string;
   text?: string;
   from?: string;
+  label?: string;
 }
-const { name, text, from } = Astro.props;
+const { name, text, from, label } = Astro.props;
 ---
-<button type="button" class="copy" aria-label={`Copy ${name}`} data-copy={text} data-copy-from={from}>
+<button type="button" class:list={['copy', { wide: label }]} aria-label={`Copy ${name}`} data-copy={text} data-copy-from={from} data-said={label && `Copied the ${name}`}>
   <svg class="ic" viewBox="0 0 24 24" aria-hidden="true">
     <rect class="sheet-front" x="8.5" y="8.5" width="11" height="11" rx="2.5" />
     <path class="sheet-back" d="M15.5 5.5h-8a2 2 0 0 0-2 2v8" />
     <path class="tick" d="M6 12.5l4 4 8.5-9" pathLength="1" />
   </svg>
-  <span class="copy-say" aria-hidden="true"><span>Copy</span><span>Copied</span></span>
+  <span class="copy-say" aria-hidden="true"><span>{label ?? 'Copy'}</span><span>Copied</span></span>
 </button>
