@@ -117,25 +117,44 @@ with the repository's path mapped to `/qwallet` so it does not end up in the bin
 
 ## The extension
 
+From version 0.1.5 the published mainnet zip has no secret input, so anyone can rebuild it from this repository and
+compare. At the release's commit (its message is `version <version>`), with Node 24:
 ```sh
-npm ci                                                       # Node 24, at the repository root
-WXT_MAINNET_RPC=https://... npm run build:mainnet -w extension
+npm ci                                                       # at the repository root
+npm run build -w signer                                      # signer/pkg; it fails unless its sha256 = signer/WASM-SHA256
+WXT_MAINNET_RPC=https://twentyfortyeightbit.pages.dev/rpc npm run build:mainnet -w extension
 sha256sum extension/.output-mainnet/qwallet-extension-mainnet-<version>-chrome.zip
 ```
-The mainnet build compiles in its RPC URL, the input `WXT_MAINNET_RPC` (the extension talks to that one RPC; its
-manifest allows only that host). So the zip's bytes depend on the URL: the same tree and the same URL give the same zip,
-byte for byte, and a different URL gives a different zip. The published zips were built with the extension's own RPC URL.
-That URL, with its API key, is inside every published zip: a browser extension that talks to an RPC must carry its
-address, so this key is public by design. It is a separate key from the website's, limited in the RPC provider's
-settings. It is not in this repository, so the published hashes rebuild only with that URL, which can be read from the
-published zip's `background.js`. Your own RPC URL may carry a private API key: keep it out of committed files and logs.
+The printed sha256 must equal the published zip's (the website's `/verify.txt` and `/verify.json` give it, and they
+give this command). The mainnet build compiles in its RPC URL, the input `WXT_MAINNET_RPC` (the extension talks to that
+one RPC; its manifest allows only that host), so the zip's bytes depend on the URL: the same tree and the same URL give
+the same zip, byte for byte. The published zips use the website's relay, `https://twentyfortyeightbit.pages.dev/rpc`
+(`site/functions/rpc.js`), which forwards each call to the RPC provider; the provider's URL and key are a secret of
+the website's host, never in this repository or a build. Releases up to 0.1.4 were built with an RPC provider's URL,
+API key included, so their zips rebuild only with that URL.
 
-Version 0.1.2 as published (sha256 `8bda7eb3370ac0f2a4f935c326f3d717824200a34bfff4369fb2d03e65d6c5fc`, 228,211 bytes)
-was built from this code with one difference: the `note` in `clusters.json`, which is bundled into the extension, had
-a longer wording then. With that wording put back, this tree builds the published zip byte for byte; as it is, with the
-same RPC URL, it builds sha256 `78417b5c3427f7754c90ffe871bd1a6167066f0333112ac4bf9a3c493f788773` (228,034 bytes).
+`npm run build -w extension` makes the devnet build (`extension/.output/`), which has no secret input either.
 
-`npm run build -w extension` makes the devnet build (`extension/.output/`), which has no secret input.
+## The web wallet
+
+The website serves the web wallet at `/app/`: the extension's own screens and signer built as one normal page by
+`web/build.mjs`. At the release's commit, with Node 24:
+```sh
+npm ci                                                       # at the repository root
+npm run build -w signer                                      # signer/pkg; it fails unless its sha256 = signer/WASM-SHA256
+WXT_MAINNET_RPC=https://twentyfortyeightbit.pages.dev/rpc npm run build:mainnet -w web
+cat web/dist-mainnet/sha256sums.txt
+```
+`web/dist-mainnet/` holds the page (`index.html`), its `assets/` and `sha256sums.txt`: one line per other file, its
+sha256 and its path, sorted by path. Compare it with the served `https://twentyfortyeightbit.pages.dev/app/sha256sums.txt`:
+they must be the same, byte for byte (`/verify.txt` and `/verify.json` give the served one's sha256, and this command).
+To check the served files themselves, download `sha256sums.txt` and each file it lists into one folder, keeping their
+folders, and run `shasum -a 256 -c sha256sums.txt` there. Like the extension, the mainnet build compiles in its RPC URL
+(`WXT_MAINNET_RPC`, the website's relay; the page's Content-Security-Policy allows that host), so the same tree and the
+same URL give the same bytes, in any output folder. `npm run build -w web` makes the devnet build (`web/dist/`).
+
+A web page is served again on each visit, so these checks tell what is served now, not what a later visit gets: for
+larger amounts, use the extension, whose files do not change once installed.
 
 ## The offline file (Quanto Offline)
 
@@ -148,9 +167,12 @@ bytes in any folder (`offline/test` builds it twice and compares), so the printe
 
 ## The website
 
-`cd site && npm ci && SITE_MAINNET_RPC=https://... npm run build:mainnet` builds `site/dist-mainnet/`: it copies the
+`cd site && npm ci && SITE_MAINNET_RPC=https://twentyfortyeightbit.pages.dev/rpc npm run build:mainnet` builds
+`site/dist-mainnet/`, with the relay `/rpc` compiled into `dist-mainnet/_worker.js`: it copies the
 newest mainnet extension zip (served as `/2048bit-extension.zip`), builds the offline file with the offline build's own code
-(served as `/quanto-offline.html`, the same bytes `npm run offline` gives; the page and `/verify.txt` show its sha256), copies
+(served as `/quanto-offline`, the same bytes `npm run offline` gives; the page and `/verify.txt` show its sha256), copies
 `coin/coin.json` and `coin/2048bit-icon-1024.png` (served byte for byte), and four of the extension's screenshots
-(`extension/screens/`), then builds the page. The page's
-live check of the program calls `SITE_MAINNET_RPC`, so that script's bytes depend on it too.
+(`extension/screens/`), builds the web wallet into `/app/` (`scripts/build-app.mjs`, the same build as `npm run
+build:mainnet -w web` above, for the site's own RPC), then builds the page. The page's
+live check of the program calls `SITE_MAINNET_RPC`, so that script's bytes depend on it too; the published site uses the
+relay above, so it holds no RPC provider key either.

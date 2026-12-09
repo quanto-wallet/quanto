@@ -160,18 +160,27 @@ describe("genesis lock", () => {
   });
 });
 
-describe("CSP per build: connect-src is the extension itself and the build's one RPC host (https + wss)", () => {
+describe("CSP per build: connect-src is the extension itself and the build's one RPC host, and no websocket (the extension confirms over https; the site's relay serves only POST)", () => {
   const base = "script-src 'self' 'wasm-unsafe-eval'; object-src 'self';";
+  afterEach(() => void vi.unstubAllEnvs());
   it("devnet and mainnet", () => {
-    expect(csp(pickCluster({}).rpc)).toBe(`${base} connect-src 'self' https://api.devnet.solana.com wss://api.devnet.solana.com;`);
-    expect(csp(pickCluster({ network: "mainnet" }).rpc)).toBe(
-      `${base} connect-src 'self' https://api.mainnet-beta.solana.com wss://api.mainnet-beta.solana.com;`,
-    );
+    expect(csp(pickCluster({}).rpc)).toBe(`${base} connect-src 'self' https://api.devnet.solana.com;`);
+    expect(csp(pickCluster({ network: "mainnet" }).rpc)).toBe(`${base} connect-src 'self' https://api.mainnet-beta.solana.com;`);
   });
   it("an overriding mainnet RPC: its host only, not its path", () => {
-    expect(csp("https://rpc.example.org/some/path")).toBe(`${base} connect-src 'self' https://rpc.example.org wss://rpc.example.org;`);
+    expect(csp("https://rpc.example.org/some/path")).toBe(`${base} connect-src 'self' https://rpc.example.org;`);
   });
-  it("a practice build: its local validator, the websocket on the next port (solana-test-validator --rpc-port)", () => {
-    expect(csp("http://127.0.0.1:18899")).toBe(`${base} connect-src 'self' http://127.0.0.1:18899 ws://127.0.0.1:18900;`);
+  it("a practice build: its local validator, and no websocket", () => {
+    expect(csp("http://127.0.0.1:18899")).toBe(`${base} connect-src 'self' http://127.0.0.1:18899;`);
+  });
+  it("the mainnet manifest built against the site's relay (WXT_MAINNET_RPC=https://twentyfortyeightbit.pages.dev/rpc) allows 'self' and https://twentyfortyeightbit.pages.dev, and no wss://", async () => {
+    vi.stubEnv("WXT_NETWORK", "mainnet");
+    vi.stubEnv("WXT_MAINNET_RPC", "https://twentyfortyeightbit.pages.dev/rpc");
+    vi.stubEnv("WXT_PRACTICE_RPC", "");
+    vi.resetModules();
+    const config = (await import("../wxt.config")).default as { manifest: { content_security_policy: { extension_pages: string } } };
+    const policy = config.manifest.content_security_policy.extension_pages;
+    expect(policy).not.toMatch(/wss?:/);
+    expect(policy).toBe(`${base} connect-src 'self' https://twentyfortyeightbit.pages.dev;`);
   });
 });

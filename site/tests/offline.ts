@@ -7,7 +7,10 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const root = new URL('../../', import.meta.url);
-export const OFFLINE_PATH = '/quanto-offline.html';
+// The file's address on the site: Cloudflare Pages serves b.html at /b and answers /b.html with a 308 redirect to /b, so
+// the link and the claims give /quanto-offline, the address that answers with the file itself. The saved file keeps its
+// name, quanto-offline.html (the link's download attribute).
+export const OFFLINE_PATH = '/quanto-offline';
 export const sha256hex = (b: Buffer) => createHash('sha256').update(b).digest('hex');
 
 let fresh: Buffer | undefined;

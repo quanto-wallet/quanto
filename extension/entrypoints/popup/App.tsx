@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import { generate } from "lean-qr";
-import { browser } from "wxt/browser";
 import markUrl from "../../../design/mark.svg";
-import { call } from "../../lib/api";
+import { CLEAR_STOPS, COPIED_NOTE, call, fileDialogInTab } from "../../lib/api";
 import { NAME } from "../../lib/cluster";
 import type { ActivityRow, ColdCheck, ColdPrepared, ColdSent, Created, Home, Limits, Review, Status } from "../../lib/messages";
 import { cluster } from "../../lib/network";
 import { MIN_PASSWORD, passwordHint } from "../../lib/password";
 import { exactSol, formatSol, toLamports } from "../../lib/sol";
+import { everyWhileVisible } from "../../lib/visible";
 import { LABEL, LIMITS, LIMITS_TITLE, SHOWN_LIMITS, STATUS_LINE, TRUE_SENTENCE } from "../../lib/words";
 import { Amount, KeyChain, Ticker } from "./motion";
 
@@ -121,11 +121,11 @@ export function App() {
     );
   }, [goHome]);
 
-  // While Home is open, keep balances live (a faucet or another sender can change them).
+  // While Home is open, keep balances live (a faucet or another sender can change them): every 5 s while the page is visible, and
+  // once at once when a hidden page is shown again (lib/visible.ts).
   useEffect(() => {
     if (screen.name !== "home") return;
-    const timer = setInterval(() => refresh(true), 5000); // a poll: not a person, so it does not hold off the auto-lock
-    return () => clearInterval(timer);
+    return everyWhileVisible(() => void refresh(true), 5000); // a poll: not a person, so it does not hold off the auto-lock
   }, [screen.name, refresh]);
 
   const unlocked = ["home", "deposit", "send", "receive", "activity", "settings", "coldAdd", "coldSpend", "coldImport"].includes(screen.name);
@@ -445,8 +445,9 @@ function CopySecrets({ secrets, children }: { secrets: [label: string, secret: s
         </button>
       ))}
       <p className="hint" role={copied ? "status" : undefined}>
-        {copied && "Copied. After 60 seconds the clipboard is cleared, even if you copied something else since. "}
-        {children} Clipboard history apps may keep a copy.
+        {copied && COPIED_NOTE}
+        {/* After a copy, a line the copy note already holds is not said twice: the web page's note ends with Settings' CLEAR_STOPS. */}
+        {copied && typeof children === "string" && COPIED_NOTE.includes(children) ? null : children} Clipboard history apps may keep a copy.
       </p>
       <ErrorLine error={error} />
     </>
@@ -1179,9 +1180,7 @@ function Settings({ onLocked, onLimits }: { onLocked: () => void; onLimits: () =
               {secret}
             </p>
           )}
-          <CopySecrets secrets={[[what === "phrase" ? "Copy recovery phrase" : "Copy private key", secret]]}>
-            Closing the browser within the 60 seconds stops the clear.
-          </CopySecrets>
+          <CopySecrets secrets={[[what === "phrase" ? "Copy recovery phrase" : "Copy private key", secret]]}>{CLEAR_STOPS}</CopySecrets>
           <button className="btn primary block" onClick={close}>
             Hide
           </button>
@@ -1503,12 +1502,7 @@ function ColdImport({ onDone }: { onDone: () => Promise<void> }) {
     void send(text);
   };
   const choose = () => {
-    // A popup closes when a file dialog takes the focus: the file is chosen in a tab of the wallet, at this screen.
-    if (browser.extension.getViews({ type: "popup" }).includes(window)) {
-      void browser.tabs.create({ url: browser.runtime.getURL(`/popup.html${IMPORT_TAB}`) });
-      return window.close();
-    }
-    file.current!.click();
+    if (!fileDialogInTab(IMPORT_TAB)) file.current!.click();
   };
   if (sent) {
     return (

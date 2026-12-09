@@ -9,7 +9,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { base58, chainStatus, clusters } from './chain';
+import { base58, chainStatus, clusters, READ_MS } from './chain';
 import { OFFLINE_PATH, freshOffline, sha256hex } from './offline';
 
 const root = new URL('../../', import.meta.url);
@@ -60,7 +60,7 @@ test('DECISION.md section 2 parses into the label, the True sentence, the never-
   expect(LIMITS).toHaveLength(5);
 });
 
-test('hero: the mark, the headline "Quantum-resistant for [cat] everyone" as the page\'s one h1 (the name Quanto in the top bar, and beside "the 2048bit quantum-resistant vault" in the title), the "Devnet" badge on the first screen, two links: the download and "See how it works"; DECISION.md label word for word on the page; How it works', async ({ page }) => {
+test('hero: the mark, the headline "Quantum-resistant for [cat] everyone" as the page\'s one h1 (the name Quanto in the top bar, and beside "the 2048bit quantum-resistant vault" in the title), the "Devnet" badge on the first screen, three links: the download, "Open web wallet" and "See how it works"; DECISION.md label word for word on the page; How it works', async ({ page }) => {
   await page.goto('/');
   const hero = page.locator('.hero');
   await expect(hero.locator('.stage svg')).toBeVisible();
@@ -76,8 +76,9 @@ test('hero: the mark, the headline "Quantum-resistant for [cat] everyone" as the
   // DECISION.md's label, word for word, shown on the page (the beta note) and as the page's description.
   await expect(page.getByText(LABEL, { exact: true })).toBeVisible();
   await expect(page.locator('meta[name="description"]')).toHaveAttribute('content', LABEL);
-  await expect(hero.locator('a, button')).toHaveCount(2);
+  await expect(hero.locator('a, button')).toHaveCount(3);
   await expect(hero.getByRole('link', { name: 'Get the extension (devnet)' }).or(hero.getByText('Get the extension (devnet)'))).toBeVisible();
+  await expect(hero.getByRole('link', { name: 'Open web wallet', exact: true })).toHaveAttribute('href', '/app/');
   await expect(hero.getByRole('link', { name: 'See how it works' })).toHaveAttribute('href', '#how');
   const how = page.locator('.top nav').getByRole('link', { name: 'How it works' });
   await how.click();
@@ -146,7 +147,42 @@ test('"Two ways to keep it": "In your browser" (the extension) and "Offline cold
   await expect(dl).toHaveAttribute('download', 'quanto-offline.html');
 });
 
-test('the offline download is Quanto Offline as it builds now: the served /quanto-offline.html equals a fresh `npm run offline` byte for byte, and a click downloads it as quanto-offline.html with the download motion', async ({ page, request }) => {
+// The web wallet (v0.1.5): the same wallet as the extension in a normal page at /app/, nothing to install. Its page is the
+// web build's own (web/, with its own tests); here: the site's buttons point at it, the site serves a page there, and the
+// site's words name it as the plan words them.
+const APP = '/app/';
+const LARGER = 'For larger amounts, use the extension.';
+
+test('hero: "Open web wallet" to /app/, and /app/ answers 200 with the web wallet\'s page (an HTML page titled Quanto with its Content-Security-Policy meta tag), so the button never points at a missing page', async ({ page, request }) => {
+  await page.goto('/');
+  const open = page.locator('.hero').getByRole('link', { name: 'Open web wallet', exact: true });
+  await expect(open).toBeVisible();
+  await expect(open).toHaveAttribute('href', APP);
+  const res = await request.get(APP);
+  expect(res.status(), `${APP} is not served`).toBe(200);
+  expect(res.headers()['content-type']).toMatch(/^text\/html\b/);
+  const html = await res.text();
+  expect(html).toContain('<title>Quanto</title>');
+  expect(html).toMatch(/<meta http-equiv="Content-Security-Policy" content="[^"]+"/);
+});
+
+test('"In your browser" names the extension and the web wallet: a one-sentence how-to, the phrase in the extension or in this browser\'s storage for this site, "Get the extension" and "Open web wallet" (to /app/), and the line "For larger amounts, use the extension."; the offline card says the extension or the web wallet only watches the vault', async ({ page }) => {
+  await page.goto('/');
+  const card = keep(page).locator('.way').nth(0);
+  await expect(card.getByRole('heading', { level: 3 })).toHaveText('In your browser');
+  const how = oneLine((await card.locator('.how').textContent()) ?? '');
+  expect(how.split(/(?<=[.!?])\s/), `a one-line how-to: ${how}`).toHaveLength(1);
+  for (const w of [/\bextension\b/, /\bweb wallet\b/, /nothing to install/]) expect(how).toMatch(w);
+  expect(oneLine((await card.locator('.more').textContent()) ?? '')).toContain("in the extension, or in this browser's storage for this site, encrypted with your password");
+  await expect(card.getByRole('link', { name: 'Get the extension', exact: true })).toBeVisible();
+  const open = card.getByRole('link', { name: 'Open web wallet', exact: true });
+  await expect(open).toBeVisible();
+  await expect(open).toHaveAttribute('href', APP);
+  await expect(card.getByText(LARGER, { exact: true })).toBeVisible();
+  expect(oneLine((await offlineCard(page).locator('.how').textContent()) ?? '')).toContain('the extension or the web wallet only watches the vault');
+});
+
+test('the offline download is Quanto Offline as it builds now: the file served at /quanto-offline equals a fresh `npm run offline` byte for byte, and a click downloads it as quanto-offline.html with the download motion', async ({ page, request }) => {
   test.setTimeout(120_000);
   await page.goto('/');
   const dl = offlineCard(page).getByRole('link', { name: 'Download Quanto Offline' });
@@ -236,6 +272,22 @@ test("/privacy covers Quanto Offline: it makes no network requests, keeps its re
   await expect(page.locator('main .intro')).toContainText('Quanto Offline');
 });
 
+test("/privacy covers the web wallet: its recovery phrase in this browser's storage for this site, encrypted with your password; it talks only to the devnet RPC and its page comes from this site's host; the clipboard is emptied while its page is open, and closing or reloading its page, or the browser dropping it as a background tab, stops that; clearing this site's data removes it, a browser may clear it on its own, so keep the phrase written down", async ({ page }) => {
+  await page.goto('/privacy');
+  await expect(page.locator('main .intro')).toContainText('the web wallet');
+  const text = oneLine(await page.locator('main .card').innerText());
+  for (const fact of [
+    "The web wallet keeps the recovery phrase in this browser's storage for this site, encrypted with your password in the same way.",
+    "The extension, the web wallet and this site's live panel talk only to a Solana devnet RPC (api.devnet.solana.com)",
+    "This site, the web wallet's page included, is plain files on a static web host",
+    "If you copy your recovery phrase or a private key, the extension empties the clipboard 60 seconds later; the web wallet does the same while its page is open, or, if the browser does not allow that then, the next time you click, tap or type in its page. " +
+      "Closing or reloading the web wallet's page before then, or the browser dropping it as a background tab, stops the clear.",
+    "Clearing this site's data in your browser removes what the web wallet stored.",
+    'Your browser may also clear it on its own after a time without a visit, so keep your recovery phrase written down.',
+  ])
+    expect(text).toContain(fact);
+});
+
 test('limits box: all 5 limits from DECISION.md section 2, word for word, in order, with the two removals (no "unaudited", no "independent review"); no line about Solana\'s network itself', async ({ page }) => {
   await page.goto('/');
   const items = page.locator('#limits ol > li');
@@ -273,6 +325,7 @@ test('no "Never said" phrase anywhere in the built site, and the True sentence i
 });
 
 test('live panel: our program reads as deployed, immutable and byte for byte the pinned build, as devnet itself says (Authority none, soLen bytes, sha256 soSha256)', async ({ page }) => {
+  test.setTimeout(60_000 + 2 * READ_MS); // the usual 60 s, and up to READ_MS for each of its 2 chain reads (tests/chain.ts)
   // The test's own read of devnet: no upgrade key, and the program's soLen bytes hash to the pinned soSha256.
   const chain = await chainStatus(clusters.devnet.rpc, OURS);
   expect(chain).toMatchObject({ state: 'immutable', authority: null, size: clusters.program.soLen, sha256: clusters.program.soSha256 });
@@ -779,7 +832,7 @@ test('motion (b): the shield in "What it protects" draws itself (its strokes) wh
   expect(await runningOn(page)).toEqual([]);
 });
 
-test('motion (c): with a mouse (a fine pointer) the main buttons (the download, "See how it works", the top bar\'s Download) lean 2-4 px toward it and settle back when it leaves; not with a touch screen (a coarse pointer), and not with reduced motion', async ({ page, browser }) => {
+test('motion (c): with a mouse (a fine pointer) the main buttons (the download, "Open web wallet", "See how it works", the top bar\'s Download) lean 2-4 px toward it and settle back when it leaves; not with a touch screen (a coarse pointer), and not with reduced motion', async ({ page, browser }) => {
   const lean = (p: Page, selector: string) =>
     p.locator(selector).evaluate(async (el) => {
       await Promise.all(el.getAnimations().map((a) => a.finished.catch(() => null)));
@@ -790,7 +843,7 @@ test('motion (c): with a mouse (a fine pointer) the main buttons (the download, 
     });
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/');
-  for (const selector of ['.hero .btn.primary', '.hero .btn.second', '.top .nav-dl']) {
+  for (const selector of ['.hero .btn.primary', '.hero .btn.second[href="/app/"]', '.hero .btn.second[href="#how"]', '.top .nav-dl']) {
     const b = (await page.locator(selector).boundingBox())!;
     const [cx, cy] = [b.x + b.width / 2, b.y + b.height / 2];
     await page.mouse.move(cx + b.width * 0.4, cy, { steps: 4 }); // toward its right end

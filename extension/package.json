@@ -2,7 +2,7 @@
   "name": "qwallet-extension",
   "private": true,
   "type": "module",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "scripts": {
     "build": "WXT_NETWORK=devnet wxt zip",
     "build:mainnet": "WXT_NETWORK=mainnet wxt zip",

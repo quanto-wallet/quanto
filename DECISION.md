@@ -91,6 +91,15 @@ sentence is shown only after step 6 is green. The authors' program is used only 
   background worker and keeps the Wallet's fee reserve. Technical details (addresses, key numbers, rent) sit behind a Details sheet,
   with the key-rotation animation there. Three tabs: Home, Activity, Settings (the limits open from Settings).
 - **Website:** Astro static one-page site, same design tokens, CSS micro-animations, with the limits box from section 2.
+- **Web wallet** (8 Dec 2026, ships with v0.1.5): the same popup UI and WebAssembly signer as the extension in a normal page
+  of the website, `/app/` (`web/`), nothing to install. The recovery phrase is encrypted with the password as in the
+  extension (PBKDF2 + AES-GCM) and kept in the browser's IndexedDB for the site; the unlocked session lives in the page, so
+  a reload locks. A Web Lock and an atomic storage check (one IndexedDB transaction refuses a write that would move a
+  vault's key position back or replace a signature) keep two tabs from signing with one key. Mainnet through the site's
+  own relay, `/rpc`; devnet through the public devnet RPC. A strict Content-Security-Policy (its own files and that RPC
+  only), no third-party scripts, the 60 s clipboard clear while the page is open. The page says "For larger amounts, use
+  the extension.": a web page is served again on each visit, so its files can change between visits; the extension's
+  cannot.
 - Original design: our own name, logo, colours and copy. Nothing from Phantom.
 
 ## 5. What we will not do

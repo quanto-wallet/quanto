@@ -1,0 +1,28 @@
+{
+  "name": "qwallet-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "build:mainnet": "WXT_NETWORK=mainnet node build.mjs",
+    "typecheck": "tsc --noEmit -p .",
+    "test": "vitest run test",
+    "e2e": "node e2e/run.mjs"
+  },
+  "dependencies": {
+    "@solana/codecs-strings": "6.8.0",
+    "@solana/web3.js": "1.98.4",
+    "buffer": "6.0.3",
+    "lean-qr": "2.7.4",
+    "qwallet-core": "*",
+    "qwallet-signer": "*",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "fake-indexeddb": "6.2.8",
+    "vite": "7.3.8"
+  }
+}

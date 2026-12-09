@@ -3,6 +3,7 @@ dist-mainnet/
 .astro/
 public/2048bit-extension.zip
 public/quanto-offline.html
+public/app/
 test-results/
 playwright-report/
 public/coin.json

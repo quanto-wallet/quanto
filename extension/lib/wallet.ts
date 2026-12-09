@@ -35,13 +35,12 @@ import {
 import clusters from "../../clusters.json" with { type: "json" };
 import { WALLET_ACCOUNT_LEN } from "../../vendor/winterwallet/sdk/ts/src/constants.ts";
 import { withComputeBudget } from "../../vendor/winterwallet/sdk/ts/src/transaction.ts";
-import { browser } from "wxt/browser";
 import { PROGRAM_ID, connect, currentVault, explorerTx, network, ownVaultRefusal, programIsImmutable } from "./chain";
 import { idleLock } from "./idle";
-import { clearLater } from "./clipboard";
 import type { ActivityRow, ColdCheck, ColdPrepared, ColdSent, Created, Home, Limits, Request, Review, Status } from "./messages";
 import { cluster } from "./network";
 import { feePayer, privateKey } from "./payer";
+import { clearLater, exclusive, storage } from "./platform";
 import { passwordRefusal } from "./password";
 import { seal, unseal, type Sealed } from "./seal";
 import { exactSol } from "./sol";
@@ -63,15 +62,8 @@ const FEE_ROOM = 50_000; // lamports the Wallet keeps for fees (a transaction he
 /** Solana's base fee for one signature, with no priority fee: a Wallet send, and each vault transaction the Wallet pays for. */
 const SIGNATURE_FEE = 5_000;
 
-/** The core's Storage on chrome.storage.local: get() gives null for a missing key; set() resolves once stored. */
-export const extensionStorage: Storage = {
-  async get(key) {
-    return (await browser.storage.local.get(key))[key] ?? null;
-  },
-  async set(key, value) {
-    await browser.storage.local.set({ [key]: value });
-  },
-};
+/** The core's Storage (lib/platform.ts): get() gives null for a missing key; set() resolves once stored. */
+export const extensionStorage: Storage = storage;
 
 const signer: WasmSigner = { root, sign, findPosition, verify };
 let wasm: Promise<unknown> | null = null;
@@ -149,14 +141,6 @@ async function keep(words: string, password: string, backedUp: boolean) {
   await extensionStorage.set(BACKUP_DUE, !backedUp);
   await extensionStorage.set(SEALED, await seal(words, password));
   opened(words, await feePayer(words));
-}
-
-// One spend at a time: two spends racing for the same one-time key must never both sign.
-let queue: Promise<unknown> = Promise.resolve();
-function oneAtATime<T>(fn: () => Promise<T>): Promise<T> {
-  const run = queue.then(fn, fn);
-  queue = run.catch(() => {});
-  return run;
 }
 
 async function label(txid: string, text: string) {
@@ -599,7 +583,7 @@ export async function handle(req: Request): Promise<unknown> {
     case "create":
       // New words are sealed under the password before anything is shown (no plain copy anywhere, not even in session storage, so a
       // worker Chrome stops meanwhile loses nothing: extension audit L3), then shown once on the recovery phrase screen.
-      return oneAtATime(async (): Promise<Created> => {
+      return exclusive(async (): Promise<Created> => {
         // The phrase on screen must be the one stored: a wallet already here is never replaced by a second create.
         if (await extensionStorage.get(SEALED)) throw new Error("This device already has a wallet");
         await ready();
@@ -608,7 +592,7 @@ export async function handle(req: Request): Promise<unknown> {
         return { words: words.split(" "), privateKey: await privateKey(words) };
       });
     case "restore":
-      return oneAtATime(async () => {
+      return exclusive(async () => {
         const words = req.words.trim().toLowerCase().split(/\s+/).join(" ");
         if (words.split(" ").length !== 24) throw new Error("Enter all 24 words");
         await ready();
@@ -654,15 +638,15 @@ export async function handle(req: Request): Promise<unknown> {
     case "home":
       return home();
     case "deposit":
-      return oneAtATime(() => deposit(BigInt(req.lamports)));
+      return exclusive(() => deposit(BigInt(req.lamports)));
     case "send":
-      return oneAtATime(() => spend(req.to, BigInt(req.lamports)));
+      return exclusive(() => spend(req.to, BigInt(req.lamports)));
     case "sendAll":
-      return oneAtATime(() => spend(req.to, "all"));
+      return exclusive(() => spend(req.to, "all"));
     case "walletSend":
-      return oneAtATime(() => walletSend(req.to, BigInt(req.lamports)));
+      return exclusive(() => walletSend(req.to, BigInt(req.lamports)));
     case "retry":
-      return oneAtATime(async () => {
+      return exclusive(async () => {
         const { connection, vault } = await wallet();
         await programOk(connection);
         const { pending } = await vault.keys();
@@ -679,12 +663,12 @@ export async function handle(req: Request): Promise<unknown> {
     case "coldCheck":
       return coldCheck(req.text);
     case "coldAdd":
-      return oneAtATime(() => coldAdd(req.text));
+      return exclusive(() => coldAdd(req.text));
     case "coldDeposit":
-      return oneAtATime(() => coldDepositTo(BigInt(req.lamports)));
+      return exclusive(() => coldDepositTo(BigInt(req.lamports)));
     case "coldPrepare":
-      return oneAtATime(() => coldPrepare(req.to, BigInt(req.lamports)));
+      return exclusive(() => coldPrepare(req.to, BigInt(req.lamports)));
     case "coldImport":
-      return oneAtATime(() => coldImport(req.text));
+      return exclusive(() => coldImport(req.text));
   }
 }

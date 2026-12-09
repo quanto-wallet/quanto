@@ -6,3 +6,6 @@ signer/pkg/
 
 # Quanto Offline build output (npm run offline)
 /offline/dist/
+
+# web wallet build output (npm run build -w web)
+/web/dist*/

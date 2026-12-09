@@ -19,5 +19,8 @@ export default defineConfig({
   projects: [
     { name: 'devnet', testMatch: 'site.spec.ts', use: { baseURL: 'http://127.0.0.1:4321' } },
     { name: 'mainnet', testMatch: 'mainnet.spec.ts', use: { baseURL: 'http://127.0.0.1:4322' } },
+    // The web wallet at /app/ in each build (tests/app.spec.ts), on the same two servers.
+    { name: 'app-devnet', testMatch: 'app.spec.ts', use: { baseURL: 'http://127.0.0.1:4321' } },
+    { name: 'app-mainnet', testMatch: 'app.spec.ts', use: { baseURL: 'http://127.0.0.1:4322' } },
   ],
 });

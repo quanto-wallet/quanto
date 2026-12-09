@@ -1,0 +1,22 @@
+{
+  // npm run typecheck -w web: the page's code and the tests, with the extension's settings (the popup and the wallet code they bring
+  // in are type-checked here too; the extension's generated path types come from `wxt prepare`, which npm run check runs).
+  "compilerOptions": {
+    "lib": ["ESNext", "DOM", "DOM.Iterable"],
+    "target": "ESNext",
+    "module": "Preserve",
+    "moduleDetection": "force",
+    "moduleResolution": "Bundler",
+    "allowImportingTsExtensions": true,
+    "resolveJsonModule": true,
+    "allowJs": true,
+    "noEmit": true,
+    "strict": true,
+    "skipLibCheck": true,
+    "noFallthroughCasesInSwitch": true,
+    "noImplicitOverride": true,
+    "jsx": "react-jsx",
+    "types": ["node", "vite/client"]
+  },
+  "include": ["src", "test", "build.mjs", "csp.mjs", "../extension/env.d.ts", "../extension/.wxt/types/paths.d.ts"]
+}

@@ -13,6 +13,7 @@ import { LIMITS, LIMITS_TITLE, MAINNET_LIMITS, TRUE_SENTENCE } from '../honest';
 import { OFFLINE, OFFLINE_NAME } from '../offline';
 import { TILE_SVG } from '../tile';
 import { PROMPT, VERIFY, askLink } from '../verify';
+import { WEBAPP } from '../webapp';
 import { SCREENS } from '../../scripts/screens.mjs';
 
 // This build's network (network.mjs: clusters.json + SITE_NETWORK).
@@ -135,6 +136,7 @@ const shaGroups = OFFLINE.sha256.match(/.{8}/g)!;
               ) : (
                 <a class="btn primary" aria-disabled="true">Get the extension <span class="btn-net">({NET.shown})</span></a>
               )}
+              <a class="btn second" href={WEBAPP.path} data-open-app>Open web wallet</a>
               <a class="btn second" href="#how">See how it works <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 16 16 8M9.5 8H16v6.5" /></svg></a>
             </div>
             <p class="hint">
@@ -174,8 +176,9 @@ const shaGroups = OFFLINE.sha256.match(/.{8}/g)!;
         </div>
       </section>
 
-      {/* Two ways to keep it: the extension alone, or a cold vault whose recovery phrase lives in Quanto Offline on a
-          computer that stays offline (the offline file, built by this site's build from offline/ and served byte for byte). */}
+      {/* Two ways to keep it: in the browser (the extension, or the web wallet at /app/, the same wallet in a page), or a cold
+          vault whose recovery phrase lives in Quanto Offline on a computer that stays offline (the offline file, built by this
+          site's build from offline/ and served byte for byte). */}
       <section id="keep" class="section" aria-labelledby="keep-title">
         <div class="wrap wide">
           <h2 id="keep-title" data-reveal>Two ways to keep it</h2>
@@ -184,23 +187,27 @@ const shaGroups = OFFLINE.sha256.match(/.{8}/g)!;
             <li class="card way" data-reveal>
               <span class="tile" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="3" /><path d="M3 9h18M6.5 6.75h.01M9 6.75h.01" /></svg></span>
               <h3>In your browser</h3>
-              <p class="how">Install the extension in Chrome, make a vault, and spend from it right there.</p>
-              <p class="more">The recovery phrase stays in the extension, encrypted with your password.</p>
-              {zipReady ? (
-                <a class="btn lilac dl-btn" href="/2048bit-extension.zip" download data-said="Download started. Next: the four install steps below.">
-                  <svg class="ic dl" viewBox="0 0 24 24" aria-hidden="true" set:html={DOWNLOAD} />
-                  Get the extension
-                </a>
-              ) : (
-                <a class="btn quiet" href="#install">How to install</a>
-              )}
+              <p class="how">Install the extension in Chrome, or open the web wallet with nothing to install, and spend from your vault right there.</p>
+              <p class="more">The recovery phrase stays in the extension, or in this browser's storage for this site, encrypted with your password.</p>
+              <div class="way-actions">
+                {zipReady ? (
+                  <a class="btn lilac dl-btn" href="/2048bit-extension.zip" download data-said="Download started. Next: the four install steps below.">
+                    <svg class="ic dl" viewBox="0 0 24 24" aria-hidden="true" set:html={DOWNLOAD} />
+                    Get the extension
+                  </a>
+                ) : (
+                  <a class="btn quiet" href="#install">How to install</a>
+                )}
+                <a class="btn quiet open-app" href={WEBAPP.path} data-open-app>Open web wallet</a>
+              </div>
               {zipReady && <p class="hint">For Chrome · v{extension.version} · {zipKb} KB</p>}
+              <p class="larger">For larger amounts, use the extension.</p>
               <p class="dl-note" role="status"></p>
             </li>
             <li class="card way cold" data-reveal>
               <span class="tile" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24"><path d="M12 2.5v19M3.8 7.25l16.4 9.5M3.8 16.75l16.4-9.5M9.5 4 12 6.5 14.5 4M9.5 20l2.5-2.5 2.5 2.5M4.2 10.6l3.4.9-.9 3.4M19.8 13.4l-3.4-.9.9-3.4M6.7 9.1l-.9 3.4M17.3 14.9l.9-3.4" /></svg></span>
               <h3>Offline cold vault</h3>
-              <p class="how">Open {OFFLINE_NAME} on a computer that stays offline; the extension only watches the vault and sends what you sign there.</p>
+              <p class="how">Open {OFFLINE_NAME} on a computer that stays offline; the extension or the web wallet only watches the vault and sends what you sign there.</p>
               <p class="more">The recovery phrase stays on that computer, in one HTML file that makes no network requests.</p>
               <a class="btn lilac dl-btn" href={OFFLINE.path} download={OFFLINE.file} data-said="Download started. Open it in Chrome or Chromium on your offline computer.">
                 <svg class="ic dl" viewBox="0 0 24 24" aria-hidden="true" set:html={DOWNLOAD} />

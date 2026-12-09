@@ -3,6 +3,7 @@
 // build is clusters.json's pin (program.soSha256 / soLen), set from the program's own build.
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { READ_MS, rpc } from '../../scripts/rpc-read';
 
 export const clusters = JSON.parse(readFileSync(new URL('../../clusters.json', import.meta.url), 'utf8'));
 const LOADER = 'BPFLoaderUpgradeab1e11111111111111111111111';
@@ -16,18 +17,9 @@ export function base58(bytes: Uint8Array) {
   return s;
 }
 
-export async function rpc(url: string, method: string, params: unknown[] = []): Promise<any> {
-  for (let attempt = 1; ; attempt++) {
-    const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
-    const body = await res.json().catch(() => null);
-    if ((res.status === 429 || body?.error?.code === 429) && attempt < 4) {
-      await new Promise((r) => setTimeout(r, 1000 * attempt));
-      continue;
-    }
-    if (!res.ok || !body || body.error) throw new Error(`${method}: ${body?.error?.message ?? `HTTP ${res.status}`}`);
-    return body.result;
-  }
-}
+// One JSON-RPC read under the tests' rule for a public RPC (scripts/rpc-read.ts): a time limit per try, busy answers asked again
+// for up to READ_MS; a test that reads the chain n times allows n * READ_MS more than its usual time.
+export { READ_MS, rpc };
 
 export type ChainStatus = { state: 'none' | 'other' | 'upgradeable' | 'differs' | 'immutable'; programData?: string; authority?: string | null; size?: number; sha256?: string | null };
 

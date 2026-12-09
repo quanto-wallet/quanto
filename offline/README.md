@@ -21,7 +21,7 @@ npm run offline
 
 This writes `offline/dist/quanto-offline.html` and prints its sha256. The build is reproducible: the same commit gives the same bytes,
 so the printed sha256 must equal the published one. The website builds the file with this same code and serves it at
-`/quanto-offline.html`, with its sha256 on the page and in `/verify.txt`.
+`/quanto-offline`, with its sha256 on the page and in `/verify.txt`.
 
 ## Tests
 

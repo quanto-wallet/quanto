@@ -12,7 +12,9 @@ if (!csp) throw new Error(`public/${FILE} has no Content-Security-Policy meta ta
 
 export const OFFLINE = {
   file: FILE,
-  path: `/${FILE}`,
+  // Where the site serves it: Cloudflare Pages serves a.html at /a (and redirects /a.html there), so the link and the
+  // claims give /quanto-offline; the link's download attribute keeps the saved file's name, quanto-offline.html.
+  path: `/${FILE.replace(/\.html$/, '')}`,
   size: bytes.length,
   sha256: createHash('sha256').update(bytes).digest('hex'),
   csp: csp[1],

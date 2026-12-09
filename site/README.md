@@ -1,13 +1,13 @@
 # Quanto website (the 2048bit extension)
 
-One static page (Astro) per network: what it is, how it works, the two ways to keep it ("In your browser", the extension, and
-"Offline cold vault", Quanto Offline: the offline file, served at `/quanto-offline.html` with its sha256), a spend from cold
+One static page (Astro) per network: what it is, how it works, the two ways to keep it ("In your browser", the extension or
+the web wallet, and "Offline cold vault", Quanto Offline: the offline file, served at `/quanto-offline` with its sha256), a spend from cold
 in four steps, how to install it, a live check of our program, "What it
 protects" (a card of its own, shown once the live check backs it), the beta note and the limits box ("Good to know"). The name "Quanto" and its descriptor ("the 2048bit quantum-resistant vault") live in one place,
 `src/brand.ts`. The look (`src/site.css`; a friendly, airy style, ours only): a pale
 lavender page, a floating white pill of section links with our cat and name at its left and a lilac Download at its right,
 a big rounded hero card in a soft violet-to-lavender gradient with our stickers (the cat tile, a key, a shield, sparkles),
-the headline "Quantum-resistant for [cat] everyone" (the page's h1), the download and "See how it works", and the
+the headline "Quantum-resistant for [cat] everyone" (the page's h1), the download, "Open web wallet" (to `/app/`) and "See how it works", and the
 extension's own screens as fanned popups rising out of the card's bottom edge (the headline section is inside the hero's
 card), then white rounded cards.
 One font, Plus Jakarta Sans (SIL Open Font License), self-hosted from its npm package: one latin woff2, preloaded; its
@@ -30,12 +30,23 @@ to that network's RPC, and the page's CSP allows no other host.
 ```sh
 cd site && npm ci       # Node 24
 npm run build           # devnet: copies extension/.output/*-chrome.zip to /2048bit-extension.zip and the popups, builds
-                        # Quanto Offline (offline/build.mjs) to /quanto-offline.html, builds dist/
+                        # Quanto Offline (offline/build.mjs) to /quanto-offline and the web wallet to /app/, builds dist/
 npm run build:mainnet   # mainnet beta: copies extension/.output-mainnet/*-chrome.zip, builds dist-mainnet/ with /rpc
 npm run preview         # serves dist/ at http://127.0.0.1:4321 (preview:mainnet: dist-mainnet/ at :4322)
 npm test                # builds both, then the Playwright tests against both built sites (real devnet, mainnet read only)
 npm run test:rpc        # builds dist-mainnet/, then checks /rpc in it (about 5 s after the build; it needs the network)
 ```
+
+The web wallet, the same wallet as the extension in a normal page (the popup's own screens and the WebAssembly signer,
+`../web/`), is served at `/app/`: `scripts/build-app.mjs` builds it (`web/build.mjs`) for this build's network and RPC
+into `public/app/` before each build (git ignores that folder), and Astro copies it as it is to `dist/app/` and
+`dist-mainnet/app/` (`_routes.json` still sends only `/rpc` to the relay). Its folder holds `index.html`, `assets/` and
+`sha256sums.txt`; `src/webapp.ts` reads them back at build time and stops the build unless every listed file is there with
+its sha256 and no other file is. The hero's "Open web wallet" and the "In your browser" card link to it, with the line "For
+larger amounts, use the extension."; on mainnet `/verify.txt` and `/verify.json` give the sums file's sha256, the files,
+the page's Content-Security-Policy and the rebuild command (`../docs/REPRODUCIBLE-BUILD.md`). `tests/app.spec.ts` checks
+the served page itself on the same two servers, in its own two test projects (`playwright.config.ts`); the web wallet's
+end-to-end tests are `../web/e2e/`.
 
 Quanto Offline is built by the site build itself (`scripts/build-offline.mjs` runs `offline/build.mjs`, the code `npm run
 offline` runs), so it needs `npm ci` at the repository root and the signer's `signer/pkg`. It is one file for both networks
@@ -47,7 +58,10 @@ and the site tests check those bytes against a fresh `npm run offline`.
 needs an RPC that serves browsers; without one its live panel reads "Could not reach mainnet".
 
 The site serves that RPC itself at `https://twentyfortyeightbit.pages.dev/rpc`, for its own live panel and for the
-extension (`WXT_MAINNET_RPC`), so neither carries the RPC provider's URL or key. `functions/rpc.js`, a Cloudflare Pages
+extension (`WXT_MAINNET_RPC`), so neither carries the RPC provider's URL or key: from 0.1.5 both are built with
+`SITE_MAINNET_RPC` and `WXT_MAINNET_RPC` set to that URL, and the mainnet tests check that no file of `dist-mainnet/` or
+of the zip it serves names the provider or holds an API key, and that the zip claim's command in `/verify.txt` rebuilds
+the served zip. `functions/rpc.js`, a Cloudflare Pages
 Function, forwards a POST JSON-RPC call, or a batch of up to 20, to `HELIUS_URL` (a secret of the Pages project, never in
 this repository or a build) and passes the answer back: only the 12 methods the extension, the core and the site call
 (others get 403), POST only (others get 405), only for the site's own origin, its mainnet build served locally on port

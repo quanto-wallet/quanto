@@ -49,11 +49,14 @@ Lets the offscreen document empty the clipboard 60 seconds after the user copied
 ### Host permissions
 
 None are requested, so the dashboard shows no box for them. The only host the extension reaches is the one RPC
-endpoint that its content security policy names in `connect-src`. In the store zip that is `https://mainnet.helius-rpc.com`
-and `wss://mainnet.helius-rpc.com` (check the zip's `manifest.json` before pasting). If a reviewer asks:
+endpoint that its content security policy names in `connect-src`. From 0.1.5 that is `twentyfortyeightbit.pages.dev`,
+the extension's own website, whose `/rpc` is a relay to the RPC provider (`site/functions/rpc.js`): the zip's
+`manifest.json` names `https://twentyfortyeightbit.pages.dev` and no other host, and no `wss://` (check it before
+pasting). The extension uses https only: it follows each transaction by asking for its status over https
+(`extension/lib/chain.ts`, `core/src/devnet.ts` `waitLanded`). If a reviewer asks:
 
 ```text
-The extension requests no host permissions and has no content scripts, so it has no access to the websites the user visits. Its own pages talk to one Solana RPC endpoint, mainnet.helius-rpc.com, which is the only host its content_security_policy allows (connect-src): over https to read balances, fees and recent blockhashes and to send the transactions the user approved, and over wss, on the same host, to follow those transactions until they are confirmed.
+The extension requests no host permissions and has no content scripts, so it has no access to the websites the user visits. Its own pages talk to one Solana RPC endpoint, https://twentyfortyeightbit.pages.dev/rpc, a relay on the extension's own website that passes each call on to its RPC provider. twentyfortyeightbit.pages.dev is the only host its content_security_policy allows (connect-src). Over https it reads balances, fees and recent blockhashes, sends the transactions the user approved, and asks for their status until they are confirmed.
 ```
 
 ## Remote code
@@ -62,22 +65,23 @@ Choose **"No, I am not using remote code."** That choice has no text box. The no
 tab, and answers any question from review:
 
 ```text
-All code is inside the package. There are no script tags or imports that point outside it, no eval() or new Function, and nothing fetched from the network is ever run. The package has one WebAssembly file, assets/background.wasm: the Vault's signer for hash-based one-time signatures, compiled from the Rust source in signer/ of https://github.com/quanto-wallet/quanto. Its SHA-256, 83b760c323bb6f643072fd55cdd153f8becd2a11e1a2874e19b802d376114237, is in signer/WASM-SHA256, so the file can be matched to its source. The background service worker loads it from the package, which is why the content security policy has 'wasm-unsafe-eval' (Chrome's minimum policy for bundled WebAssembly). The only network traffic is JSON-RPC data to and from one Solana RPC endpoint.
+All code is inside the package. There are no script tags or imports that point outside it, no eval() or new Function, and nothing fetched from the network is ever run. The package has one WebAssembly file, assets/background.wasm: the Vault's signer for hash-based one-time signatures, compiled from the Rust source in signer/ of https://github.com/quanto-wallet/quanto. Its SHA-256, 83b760c323bb6f643072fd55cdd153f8becd2a11e1a2874e19b802d376114237, is in signer/WASM-SHA256, so the file can be matched to its source. The background service worker loads it from the package, which is why the content security policy has 'wasm-unsafe-eval' (Chrome's minimum policy for bundled WebAssembly). The only network traffic is JSON-RPC data to and from one Solana RPC endpoint, the website's relay.
 ```
 
 ## Data usage
 
 "What personal and sensitive data do you plan to collect from users now or in the future?" Tick **none** of the nine boxes. The extension
-has no server of ours to collect anything with; what it keeps stays on the device.
+sends nothing to us: its only traffic is RPC calls through the website's relay, which passes them on to the RPC provider
+and keeps no logs of its own; what it keeps stays on the device.
 
 | Box | Ticked | Why |
 |---|---|---|
 | Personally identifiable information | No | No name, email address, account or ID is asked for or sent anywhere. |
 | Health information | No | None is handled. |
-| Financial and payment information | No | Balances and transactions go between the user's browser and the public Solana network through the RPC endpoint. No server of ours sees them, and we keep no copy. |
+| Financial and payment information | No | Balances and transactions go between the user's browser and the public Solana network through the website's relay and the RPC provider. The relay only passes them on and keeps no logs of its own; we keep no copy. |
 | Authentication information | No | The password and the recovery phrase never leave the device. The phrase is stored sealed under the password; the password is not stored. |
 | Personal communications | No | None is handled. |
-| Location | No | We run no server, so we never see an IP address. (The RPC provider does, as the privacy policy says.) |
+| Location | No | No location is asked for. The relay keeps no logs of its own and does not pass the IP address on to the RPC provider; Cloudflare, which hosts the website and the relay, sees it like any web host, as the privacy policy says. |
 | Web history | No | No access to tabs, pages or history. |
 | User activity | No | No analytics, logs or telemetry. |
 | Website content | No | No content scripts; no web page is read. |
@@ -90,7 +94,7 @@ Certify all three (all are true, and all three are required):
 
 Why "none" is the true answer: the boxes ask what the developer collects, and nothing reaches us. Google also asks
 extensions to disclose how they handle data even when it stays on the device; the privacy policy does that (local
-storage, the RPC provider, the clipboard clear). If a reviewer asks for boxes anyway, the fallback is to tick
+storage, the relay and the RPC provider, the clipboard clear). If a reviewer asks for boxes anyway, the fallback is to tick
 "Authentication information" and "Financial and payment information" and keep the same policy.
 
 Privacy policy URL:

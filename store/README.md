@@ -33,13 +33,13 @@ The mainnet manifest against the store's rules (read from the store zip, built f
 | Manifest V3 | `manifest_version: 3` | PASS |
 | `name` at most 75 characters (the store title) | `Quanto (mainnet beta)`, 21 characters | PASS |
 | `description` at most 132 characters, plain text (the summary) | 80 characters | PASS |
-| `version`: one to four numbers, higher than any earlier upload | `0.1.4` (from `extension/package.json`) | PASS |
+| `version`: one to four numbers, higher than any earlier upload | `0.1.5` (from `extension/package.json`) | PASS |
 | `icons` 16, 32, 48 and 128 PNG, the 128 in the zip | all four, PNG with alpha, each its stated size | PASS |
 | `minimum_chrome_version` | `109`, the first Chrome with the offscreen API the clipboard clear uses | PASS |
 | Only the permissions it needs, each used | `storage`, `alarms`, `offscreen`, `clipboardWrite`, each used as `permissions.md` says | PASS |
 | No host permissions | none | PASS |
 | No broad access | no `content_scripts`, `web_accessible_resources` or `externally_connectable`; no `tabs`, `activeTab`, `scripting` or `<all_urls>` | PASS |
-| Content security policy no looser than Chrome's minimum | `script-src 'self' 'wasm-unsafe-eval'; object-src 'self'; connect-src 'self'` plus one RPC host over https and wss | PASS |
+| Content security policy no looser than Chrome's minimum | `script-src 'self' 'wasm-unsafe-eval'; object-src 'self'; connect-src 'self'` plus one RPC host over https, and no websocket | PASS |
 | No remote code, no obfuscation | every script and the WebAssembly file are in the zip, loaded from the package; no `eval(` or `new Function` in the built JS; minified only | PASS |
 | `manifest.json` at the root of the zip | yes | PASS |
 
@@ -115,31 +115,42 @@ bars is the same. `source/bar-mainnet.png` is the top 56 CSS pixels of the mainn
 ## Store zip
 
 The store zip is the mainnet build of the release commit, and the same file the mainnet site serves as
-`/2048bit-extension.zip`. Its `background.js` holds the extension's RPC URL, so the zip stays in the frozen release
-folder, outside the repository, and never goes in git.
+`/2048bit-extension.zip`. From 0.1.5 it is built against the website's relay, `https://twentyfortyeightbit.pages.dev/rpc`,
+so it holds no RPC provider URL or key, and anyone can rebuild it from the release commit and compare its sha256
+(`docs/REPRODUCIBLE-BUILD.md`, "The extension"). It is a build output, so it stays in the release folder, outside the
+repository, and never goes in git.
 
 How it is made, and checked:
 
 1. A clean checkout of the release commit; `npm ci`; `npm run build -w signer` (it fails unless the WebAssembly's
    sha256 is `signer/WASM-SHA256`).
-2. `WXT_MAINNET_RPC=<the extension's RPC URL> npm run build:mainnet -w extension`, which writes
+2. `WXT_MAINNET_RPC=https://twentyfortyeightbit.pages.dev/rpc npm run build:mainnet -w extension`, which writes
    `extension/.output-mainnet/qwallet-extension-mainnet-<version>-chrome.zip`. The zip's bytes depend on that URL
-   (`docs/REPRODUCIBLE-BUILD.md`, "The extension"): the sha256 below rebuilds only with the URL the release used.
+   (`docs/REPRODUCIBLE-BUILD.md`, "The extension"); with it, the release's sha256 rebuilds from the public source.
 3. Build it a second time from a clean output folder (delete `extension/.output-mainnet` and `extension/.wxt` first):
    the sha256 must be the same (the zip's entries carry a fixed date). The two builds of the release commit gave the
    same bytes.
 4. Read the zip's `manifest.json`: the name, version and permissions in the table above, and a `connect-src` of
-   exactly `'self'`, one `https://` host and its `wss://` twin.
+   exactly `'self'` and `https://twentyfortyeightbit.pages.dev` (no `wss://`).
 5. `assets/background.wasm` in the zip has the sha256 in `signer/WASM-SHA256`.
+6. The zip has no key: in `site/`, `npm run build`, then `SITE_MAINNET_RPC=https://twentyfortyeightbit.pages.dev/rpc npm
+   run build:mainnet` (the mainnet site, serving this zip), then, with `SITE_MAINNET_RPC` and `WXT_MAINNET_RPC` both set
+   to that URL, `npx playwright test --project mainnet` passes, among them "no RPC provider key or host ...": no file of
+   `dist-mainnet/` or of the zip it serves contains "helius", "api-key=" or "api_key=" (a hit names the file and the
+   pattern, never the text). Run the devnet project with neither variable set: the devnet extension build refuses
+   `WXT_MAINNET_RPC`.
+
+The 0.1.5 release, the first built against the website's relay (releases up to 0.1.4 were built with the RPC provider's
+URL):
 
 | Item | Value |
 |---|---|
-| Release commit | `3571b4d396361a81f0c0e53beb3e9509c012430c` ("version 0.1.4") |
-| Version | 0.1.4 |
-| Zip file name | `qwallet-extension-mainnet-0.1.4-chrome.zip` |
-| Zip sha256 (first build) | `357ed4a61c7ebf8a4be7a70487e16d6c79de09cd905ee8e8e41d7b8592c1ca2b` |
-| Zip sha256 (second build) | `357ed4a61c7ebf8a4be7a70487e16d6c79de09cd905ee8e8e41d7b8592c1ca2b`, the same |
-| Zip size in bytes | 240,724 |
-| RPC host in `connect-src` | `mainnet.helius-rpc.com`, over `https://` and `wss://` (the host `permissions.md` names) |
+| Release commit | `bf87bf89bce55fc87870eb6f9e6d09c5f5744998` ("version 0.1.5") |
+| Version | 0.1.5 |
+| Zip file name | `qwallet-extension-mainnet-0.1.5-chrome.zip` |
+| Zip sha256 (first build) | `8b6bb60d10b5ee7487d0ea7cd050d104d8b29e3282fe72b6c393ced4d6aaf923` |
+| Zip sha256 (second build) | `8b6bb60d10b5ee7487d0ea7cd050d104d8b29e3282fe72b6c393ced4d6aaf923`, the same |
+| Zip size in bytes | 240,794 |
+| RPC host in `connect-src` | `twentyfortyeightbit.pages.dev`, over `https://` only (the website's relay, `/rpc`; the host `permissions.md` names) |
 | `assets/background.wasm` sha256 | `83b760c323bb6f643072fd55cdd153f8becd2a11e1a2874e19b802d376114237` (`signer/WASM-SHA256`) |
 | Where it is kept | the frozen release folder, outside the repository |

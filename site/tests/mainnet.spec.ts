@@ -6,11 +6,11 @@ import { test, expect, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync, type Dirent } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chainStatus, clusters, rpc, STATUS_WORDS } from './chain';
+import { chainStatus, clusters, READ_MS, rpc, STATUS_WORDS } from './chain';
 import { OFFLINE_PATH, cspOf, freshOffline } from './offline';
 
 const root = new URL('../../', import.meta.url);
@@ -49,12 +49,18 @@ const OURS: string = clusters.mainnet.programId;
 const PAGE_RPC = new URL(process.env.SITE_MAINNET_RPC || clusters.mainnet.rpc).origin;
 const TEST_RPC: string = clusters.mainnet.rpc;
 const dist = new URL('../dist-mainnet/', import.meta.url);
-// Quanto Offline (the offline cold vault's file, served at /quanto-offline.html) is one file for both networks: it has its
+// Quanto Offline (the offline cold vault's file, served at /quanto-offline) is one file for both networks: it has its
 // own Mainnet beta / Devnet switch, and it bundles library code (a Solana error message says "data size cap"; React names
 // the SVG attribute "cap-height"). The two word scans below read the site's own words in every other file; the offline
 // file is still scanned for everything else, it is the offline build's own bytes (the offline tests below), and offline/e2e
 // checks the words on each of its screens.
 const OFFLINE_FILE = 'quanto-offline.html';
+// The web wallet's JavaScript (/app/assets/*.js, the web build's own bytes) is the extension's popup and signer code built
+// for a page: like the offline file it bundles network facts and library code (devnet; React's "cap-height"). It is left
+// out of the same two scans as the offline file and of nothing else: it is still scanned for every other word below, the
+// web wallet's page (/app/index.html) and /app/sha256sums.txt are scanned like every other file, and the web e2e and the
+// extension e2e check the wallet's words on each of its screens.
+const isAppJs = (f: Dirent) => /^app\/assets\/[^/]+\.js$/.test(relative(fileURLToPath(dist), join(f.parentPath, f.name)));
 
 async function liveResult(page: Page) {
   const card = page.locator('.live');
@@ -85,7 +91,8 @@ test('no "Never said" phrase and no devnet anywhere in the built mainnet site; t
   const decode = (s: string) => s.replace(/&#39;|&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&');
   let text = oneLine(files.map((f) => decode(readFileSync(`${f.parentPath}/${f.name}`, 'utf8'))).join('\n'));
   expect(files.map((f) => f.name)).toContain(OFFLINE_FILE);
-  const own = oneLine(files.filter((f) => f.name !== OFFLINE_FILE).map((f) => decode(readFileSync(`${f.parentPath}/${f.name}`, 'utf8'))).join('\n'));
+  expect(files.filter(isAppJs).length, "the web wallet's JavaScript (app/assets/*.js) is in the build").toBeGreaterThan(0);
+  const own = oneLine(files.filter((f) => f.name !== OFFLINE_FILE && !isAppJs(f)).map((f) => decode(readFileSync(`${f.parentPath}/${f.name}`, 'utf8'))).join('\n'));
   expect(own, 'the mainnet site never mentions devnet (words, RPC, explorer links)').not.toMatch(/devnet/i);
   expect(text).not.toMatch(/test SOL/i);
   for (const sentence of TRUE_SENTENCE.split(/(?<=\.) /)) expect(text).toContain(sentence);
@@ -139,23 +146,30 @@ test("the mainnet wording: no \"unaudited\", no audit line, no cap, no \"1 SOL\"
   expect(files.length).toBeGreaterThan(0);
   expect(files.map((f) => f.name)).toContain(OFFLINE_FILE);
   const read = (fs: typeof files) => oneLine(fs.map((f) => readFileSync(`${f.parentPath}/${f.name}`, 'utf8')).join('\n'));
-  const text = read(files.filter((f) => f.name !== OFFLINE_FILE));
+  const text = read(files.filter((f) => f.name !== OFFLINE_FILE && !isAppJs(f)));
   for (const gone of [/unaudited/i, /\baudit/i, /\bcap\b/i, /\b1 SOL\b/, /independent review/i]) expect(text).not.toMatch(gone);
   const offline = read(files.filter((f) => f.name === OFFLINE_FILE));
   for (const gone of [/unaudited/i, /\baudit/i, /\b1 SOL\b/, /independent review/i]) expect(offline, `${OFFLINE_FILE}: ${gone}`).not.toMatch(gone);
+  const appJs = files.filter(isAppJs);
+  expect(appJs.length, "the web wallet's JavaScript (app/assets/*.js) is in the build").toBeGreaterThan(0);
+  for (const gone of [/unaudited/i, /\baudit/i, /\b1 SOL\b/, /independent review/i]) expect(read(appJs), `app/assets/*.js: ${gone}`).not.toMatch(gone);
   await page.goto('/');
   await expect(page.locator('.hero .pill')).toHaveText('Mainnet beta');
   await expect(page.locator('#limits .beta-title')).toHaveText('Mainnet beta');
 });
 
 test('live panel on real mainnet (read only): the genesis hash is mainnet\'s, and the program status equals what the test reads from mainnet itself; the True sentence only for our immutable build', async ({ page }) => {
+  test.setTimeout(60_000 + 3 * READ_MS); // the usual 60 s, and up to READ_MS for each of its 3 chain reads (tests/chain.ts)
   expect(await rpc(TEST_RPC, 'getGenesisHash')).toBe(MAINNET_GENESIS);
   expect(clusters.mainnet.genesisHash).toBe(MAINNET_GENESIS);
   const chain = await chainStatus(TEST_RPC, OURS);
   console.log(`mainnet ${OURS}: ${JSON.stringify(chain)} (the test's own read)`);
   await page.goto('/');
   const card = await liveResult(page);
-  await expect(card.locator('[data-f="status"]')).toHaveText(STATUS_WORDS[chain.state]);
+  await expect(
+    card.locator('[data-f="status"]'),
+    `the live panel did not read mainnet: the page reads through ${PAGE_RPC}, which must be live and answer this page (with the site's relay, that needs /rpc deployed)`,
+  ).toHaveText(STATUS_WORDS[chain.state]);
   await expect(card.locator('[data-f="program"]')).toHaveText(OURS);
   await expect(card.locator('[data-f="program"]')).toHaveAttribute('href', `https://explorer.solana.com/address/${OURS}?cluster=mainnet-beta`);
   await expect(card.locator('[data-f="slot"]')).toHaveText(/^read at mainnet slot [\d,]+$/);
@@ -218,6 +232,39 @@ test('the served zip is the MAINNET extension as it builds now: icon/128.png is 
   expect(sha(served), 'the served zip is not a fresh mainnet build (npm run build:mainnet -w extension, then npm run build:mainnet in site/)').toBe(sha(readFileSync(zips[0])));
 });
 
+// The release check "the zip has no key" (v0.1.5): the extension and the site talk to the site's own relay, so neither
+// carries the RPC provider's URL, host or key. Every file of the built mainnet site (dist-mainnet/, the relay's _worker.js
+// and _routes.json included) and every file inside the extension zip it serves is read. A hit names the file and the
+// pattern only, never the text around it (that text could be a key). One allowance: the relay reads its upstream URL from
+// the Pages secret named HELIUS_URL (functions/rpc.js), so `.HELIUS_URL` may appear in _worker.js: a name, not a host
+// or a key.
+const PROVIDER = [/helius/gi, /api-key=/gi, /api_key=/gi];
+test('no RPC provider key or host in the built mainnet site or the extension zip it serves: no "helius", "api-key=" or "api_key=" in any file of dist-mainnet (the relay\'s _worker.js included) or in any file inside the zip', () => {
+  const at = fileURLToPath(dist);
+  const files = readdirSync(dist, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => join(f.parentPath, f.name));
+  const names = files.map((f) => relative(at, f));
+  for (const name of ['index.html', 'privacy/index.html', 'verify.txt', '_worker.js', '_routes.json', OFFLINE_FILE, '2048bit-extension.zip']) expect(names, name).toContain(name);
+  const dir = mkdtempSync(join(tmpdir(), 'site-nokey-'));
+  try {
+    execFileSync('unzip', ['-q', join(at, '2048bit-extension.zip'), '-d', dir]);
+    const inZip = readdirSync(dir, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => join(f.parentPath, f.name));
+    const zipNames = inZip.map((f) => relative(dir, f));
+    for (const name of ['manifest.json', 'background.js']) expect(zipNames, `2048bit-extension.zip: ${name}`).toContain(name);
+    const hits: string[] = [];
+    for (const [where, path] of [...names.map((n, i) => [n, files[i]]), ...zipNames.map((n, i) => [`2048bit-extension.zip: ${n}`, inZip[i]])]) {
+      let text = readFileSync(path).toString('latin1');
+      if (where === '_worker.js') text = text.replace(/\.HELIUS_URL\b/g, '');
+      for (const re of PROVIDER) {
+        const n = text.match(re)?.length ?? 0;
+        if (n) hits.push(`${where}: ${re} x${n}`);
+      }
+    }
+    expect(hits, 'an RPC provider name or key parameter is in the build (each hit names the file and the pattern)').toEqual([]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("the coin's metadata is published at the site root: the served /coin.json and the image it names (image, properties.files) equal coin/'s byte for byte", async ({ request }) => {
   // The files in coin/: the coin's metadata is published with this site at its root.
   const coinJson = readFileSync(new URL('coin/coin.json', root));
@@ -245,14 +292,30 @@ const ASK = { Claude: 'https://claude.ai/new?q=', ChatGPT: 'https://chatgpt.com/
 const LOADER = 'BPFLoaderUpgradeab1e11111111111111111111111';
 // Words that would ask the AI to vouch for the project or try to persuade it, instead of asking it to check.
 const PERSUADE = /\b(vouch|trust|legit|guarantee|endorse|recommend|reputable|safe|best)\w*/i;
+// The web wallet's Content-Security-Policy, quoted word for word in its claim, names the browser's "trusted-types"
+// directives: a technical name, not a word that asks the AI to vouch. The persuasion scan reads the text without that one
+// quoted value: the agreed policy word for word with this build's RPC origin, written here and not read from the build, so a
+// policy that differs from it is scanned like any other text; nothing else is left out.
+const APP_CSP = `default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; connect-src 'self' ${PAGE_RPC}; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'`;
+const withoutAppCsp = (text: string) => text.split(APP_CSP).join(' ');
 const sha256hex = (b: Buffer) => createHash('sha256').update(b).digest('hex');
 // The one command that rebuilds the program from the source, as the README gives it: the first line of the first code
 // block in its section "Rebuild the program and compare it with mainnet".
 const README_REBUILD = readFileSync(new URL('README.md', root), 'utf8')
   .split('\n## Rebuild the program and compare it with mainnet\n')[1]
   ?.match(/```sh\n(.+)\n/)?.[1];
+// From v0.1.5 the published extension and site are built against the site's own relay, which holds no RPC provider key,
+// so anyone can rebuild the published zip, and the web wallet's files, from the public source with one command each.
+// Those commands as the docs give them: every line that starts with "WXT_MAINNET_RPC=" in the README and in
+// docs/REPRODUCIBLE-BUILD.md (a trailing comment left out).
+const RELAY = `${SITE}/rpc`;
+const ZIP_COMMAND = `WXT_MAINNET_RPC=${RELAY} npm run build:mainnet -w extension`;
+const WEB_COMMAND = `WXT_MAINNET_RPC=${RELAY} npm run build:mainnet -w web`;
+const docsBuildCommands = (file: string) =>
+  [...readFileSync(new URL(file, root), 'utf8').matchAll(/^(WXT_MAINNET_RPC=.*?)\s*(#.*)?$/gm)].map((m) => m[1]);
 
 test("/verify.txt and /verify.json: the program id, its ProgramData address, upgrade authority none, the deployed bytes' sha256, the deploy transaction, the served zip's sha256, WinterWallet's pinned commit and the source link each equal mainnet's or the build's own value, with a way to check each; claim 4 also gives the README's one command that rebuilds the program; the limits are the page's; the prompt opens with the neutral request and never asks the AI to vouch", async ({ page, request }) => {
+  test.setTimeout(60_000 + 4 * READ_MS); // the usual 60 s, and up to READ_MS for each of its 4 chain reads (tests/chain.ts; each further page of history adds one, below)
   const txtRes = await request.get('/verify.txt');
   expect(txtRes.status(), '/verify.txt is not served').toBe(200);
   const text = await txtRes.text();
@@ -270,13 +333,21 @@ test("/verify.txt and /verify.json: the program id, its ProgramData address, upg
   expect(v.program.bytesHashed).toBe(clusters.program.soLen);
 
   // The deploy transaction: the ProgramData account's oldest transaction on mainnet; it succeeded and touches the
-  // ProgramData account, the program and the loader.
+  // ProgramData account, the program and the loader. Its history is read newest first in pages of PAGE signatures, each
+  // before the last page's oldest, until a page comes back short. Small pages: on 8 Dec 2026, while the public RPC was slow,
+  // a read of limit 1000 on this account got no answer within 120 s, and smaller ones sometimes did. At most MAX_PAGES pages
+  // (1,000 signatures); each page after the first is one more chain read, so it adds READ_MS to the test's time.
+  const PAGE = 25;
+  const MAX_PAGES = 40;
   const sigs: { signature: string }[] = [];
-  for (let before: string | undefined; ; ) {
-    const batch = await rpc(TEST_RPC, 'getSignaturesForAddress', [chain.programData, { limit: 1000, before }]);
+  for (let pages = 1, before: string | undefined; ; pages++) {
+    const batch = await rpc(TEST_RPC, 'getSignaturesForAddress', [chain.programData, { limit: PAGE, before }]);
     sigs.push(...batch);
-    if (batch.length < 1000) break;
+    if (batch.length < PAGE) break;
+    if (pages === MAX_PAGES)
+      throw new Error(`the ProgramData account's history did not end within ${MAX_PAGES} pages of ${PAGE} signatures (getSignaturesForAddress): its first transaction is past this test's bound`);
     before = batch.at(-1).signature;
+    test.setTimeout(test.info().timeout + READ_MS);
   }
   expect(v.program.deployTx, "not the ProgramData account's first transaction").toBe(sigs.at(-1)!.signature);
   expect(clusters.mainnet.program.deployTx).toBe(v.program.deployTx);
@@ -325,24 +396,50 @@ test("/verify.txt and /verify.json: the program id, its ProgramData address, upg
   expect(text).toContain('Built on WinterWallet (MIT)');
   expect(text).toMatch(/rather than assum/i);
   expect(text).toMatch(/each claim/i);
-  expect(text).not.toMatch(PERSUADE);
+  expect(withoutAppCsp(text)).not.toMatch(PERSUADE);
 });
 
 // The two ways to keep it (the v0.1.4 plan, part D) in the claims: both modes, and Quanto Offline, the offline file this
 // site serves. Expected values come from the served file itself and a fresh `npm run offline`.
-test('/verify.txt and /verify.json: both ways to keep it ("In your browser", "Offline cold vault"), and the offline file: its address, size and sha256 equal the served file\'s, which is a fresh `npm run offline` byte for byte; its Content-Security-Policy is the one in the served file; each with a way to check it (shasum, the rebuild command, the file\'s own meta tag)', async ({ request }) => {
+test('/verify.txt and /verify.json: both ways to keep it ("In your browser", "Offline cold vault", whose watching side is the extension or the web wallet), and the offline file: its address, size and sha256 equal the served file\'s, which is a fresh `npm run offline` byte for byte; its Content-Security-Policy is the one in the served file; each with a way to check it (shasum, the rebuild command, the file\'s own meta tag)', async ({ request }) => {
   test.setTimeout(120_000);
   const text = oneLine(await (await request.get('/verify.txt')).text());
   const v = await (await request.get('/verify.json')).json();
   const served = await (await request.get(OFFLINE_PATH)).body();
   expect(sha256hex(served), 'the served offline file is not a fresh `npm run offline`').toBe(sha256hex(freshOffline()));
   expect(v.modes.map((m: { name: string }) => m.name)).toEqual(['In your browser', 'Offline cold vault']);
+  // The offline cold vault's watching side is the extension or the web wallet, as the home page's offline card and /privacy say.
+  expect(v.modes[1].what).toBe("Quanto Offline, one HTML file used on a computer that stays offline, keeps the cold vault's recovery phrase and signs each spend; the extension or the web wallet holds only the vault's address, prepares each spend as a request, and sends the signature that comes back.");
+  expect(text).toContain(`- Offline cold vault: ${v.modes[1].what}`);
   expect(v.offline).toMatchObject({ url: `${SITE}${OFFLINE_PATH}`, size: served.length, sha256: sha256hex(served), csp: cspOf(served) });
   expect(v.offline.check).toContain('shasum -a 256 quanto-offline.html');
   expect(v.offline.rebuild).toContain('npm run offline');
   for (const value of ['In your browser', 'Offline cold vault', `${SITE}${OFFLINE_PATH}`, `${served.length.toLocaleString('en')} bytes`, sha256hex(served), 'shasum -a 256 quanto-offline.html', 'npm run offline', cspOf(served)])
     expect(text).toContain(value);
-  expect(text).not.toMatch(PERSUADE);
+  // The text gives the file's address exactly, as the data does (a longer address, such as one ending in .html, also contains it).
+  expect(text.match(/https:\/\/\S*quanto-offline\S*/g), "verify.txt's address of the offline file").toEqual([`${SITE}${OFFLINE_PATH}`]);
+  expect(withoutAppCsp(text)).not.toMatch(PERSUADE);
+});
+
+test('/verify.txt and /verify.json: the zip claim says to rebuild the zip with the docs\' own command (the README\'s and docs/REPRODUCIBLE-BUILD.md\'s, the mainnet build against this site\'s relay) and compare; that command, run in this tree with no other RPC setting, builds the served zip byte for byte', async ({ request }) => {
+  test.setTimeout(180_000);
+  const commands = [...new Set([...docsBuildCommands('README.md'), ...docsBuildCommands('docs/REPRODUCIBLE-BUILD.md')])].sort();
+  expect(docsBuildCommands('README.md'), 'the README gives no WXT_MAINNET_RPC=... build command for the extension').toContain(ZIP_COMMAND);
+  expect(docsBuildCommands('docs/REPRODUCIBLE-BUILD.md'), 'docs/REPRODUCIBLE-BUILD.md gives no WXT_MAINNET_RPC=... build command for the extension').toContain(ZIP_COMMAND);
+  expect(commands, 'the README and docs/REPRODUCIBLE-BUILD.md give one and the same command for each build: the extension and the web wallet').toEqual([ZIP_COMMAND, WEB_COMMAND].sort());
+  const command = ZIP_COMMAND;
+  const v = await (await request.get('/verify.json')).json();
+  const zipName = `qwallet-extension-mainnet-${v.extension.version}-chrome.zip`;
+  expect(v.extension.rebuild).toBe(command);
+  const claim = (await (await request.get('/verify.txt')).text()).split(/\n(?=\d+\. )/).find((c) => c.includes(v.extension.sha256));
+  expect(claim, 'no claim gives the zip\'s sha256').toBeTruthy();
+  expect(oneLine(claim!)).toContain(`Rebuild it from the source (docs/REPRODUCIBLE-BUILD.md) with: ${command}, then: shasum -a 256 extension/.output-mainnet/${zipName}, and compare.`);
+  // The command itself, as anyone would run it: no RPC setting of this test run's, only the command's own.
+  const { WXT_PRACTICE_RPC: _p, WXT_MAINNET_RPC: _m, ...env } = process.env;
+  execFileSync('sh', ['-c', command], { cwd: fileURLToPath(root), env, stdio: 'ignore' });
+  const rebuilt = readFileSync(new URL(`extension/.output-mainnet/${zipName}`, root));
+  const served = await (await request.get('/2048bit-extension.zip')).body();
+  expect(sha256hex(rebuilt), `the served zip is not what "${command}" builds from this tree`).toBe(sha256hex(served));
 });
 
 test('the mainnet site has "Two ways to keep it" with the offline download: the served file is a fresh `npm run offline` byte for byte and the sha256 shown is its own; /privacy covers Quanto Offline (no network requests)', async ({ page, request }) => {
@@ -359,6 +456,102 @@ test('the mainnet site has "Two ways to keep it" with the offline download: the 
   await expect(page.locator('section#cold ol.flow > li')).toHaveCount(4);
   await page.goto('/privacy');
   expect(oneLine(await page.locator('main .card').innerText())).toMatch(/Quanto Offline[^.]* makes no network requests/);
+});
+
+// The web wallet (v0.1.5): the same wallet as the extension in a normal page at /app/, nothing to install. Its page is the
+// web build's own (web/, with its own tests); here: the mainnet site's buttons point at it, the site serves a page there,
+// the site's words name it as the plan words them, and the claims about its files are the served files' own.
+const APP = '/app/';
+const LARGER = 'For larger amounts, use the extension.';
+
+test('the web wallet on the mainnet site: "Open web wallet" in the hero and in "In your browser", both to /app/, which answers 200 with an HTML page titled Quanto; the card names the extension and the web wallet in a one-sentence how-to and holds the line "For larger amounts, use the extension."; the offline card says the extension or the web wallet only watches the vault', async ({ page, request }) => {
+  await page.goto('/');
+  const hero = page.locator('.hero').getByRole('link', { name: 'Open web wallet', exact: true });
+  await expect(hero).toBeVisible();
+  await expect(hero).toHaveAttribute('href', APP);
+  const res = await request.get(APP);
+  expect(res.status(), `${APP} is not served`).toBe(200);
+  expect(res.headers()['content-type']).toMatch(/^text\/html\b/);
+  expect(await res.text()).toContain('<title>Quanto</title>');
+  const ways = page.locator('section#keep .way');
+  const card = ways.nth(0);
+  await expect(card.getByRole('heading', { level: 3 })).toHaveText('In your browser');
+  const how = oneLine((await card.locator('.how').textContent()) ?? '');
+  expect(how.split(/(?<=[.!?])\s/), `a one-line how-to: ${how}`).toHaveLength(1);
+  for (const w of [/\bextension\b/, /\bweb wallet\b/, /nothing to install/]) expect(how).toMatch(w);
+  await expect(card.getByRole('link', { name: 'Get the extension', exact: true })).toBeVisible();
+  await expect(card.getByRole('link', { name: 'Open web wallet', exact: true })).toHaveAttribute('href', APP);
+  await expect(card.getByText(LARGER, { exact: true })).toBeVisible();
+  expect(oneLine((await ways.nth(1).locator('.how').textContent()) ?? '')).toContain('the extension or the web wallet only watches the vault');
+});
+
+test("/privacy on mainnet covers the web wallet: its recovery phrase in this browser's storage for this site, encrypted with your password; it talks only to this site's relay and its page is served by the same host; the clipboard is emptied while its page is open, and closing or reloading its page, or the browser dropping it as a background tab, stops that; clearing this site's data removes it, a browser may clear it on its own, so keep the phrase written down", async ({ page }) => {
+  await page.goto('/privacy');
+  await expect(page.locator('main .intro')).toContainText('the web wallet');
+  const text = oneLine(await page.locator('main .card').innerText());
+  for (const fact of [
+    "The web wallet keeps the recovery phrase in this browser's storage for this site, encrypted with your password in the same way.",
+    `The extension, the web wallet and this site's live panel talk only to this site's relay to Solana mainnet (${new URL(RELAY).host}${new URL(RELAY).pathname})`,
+    'The web wallet is a page of this site, served by Cloudflare like the rest of it.',
+    "If you copy your recovery phrase or a private key, the extension empties the clipboard 60 seconds later; the web wallet does the same while its page is open, or, if the browser does not allow that then, the next time you click, tap or type in its page. " +
+      "Closing or reloading the web wallet's page before then, or the browser dropping it as a background tab, stops the clear.",
+    "Clearing this site's data in your browser removes what the web wallet stored.",
+    'Your browser may also clear it on its own after a time without a visit, so keep your recovery phrase written down.',
+  ])
+    expect(text).toContain(fact);
+});
+
+test("/verify.txt and /verify.json: the web wallet at /app/: its files are the served ones (each size and sha256 computed here from the served bytes, and the built app/ folder holds no other file), the sums file's sha256 is the served /app/sha256sums.txt's own, its Content-Security-Policy is the served page's meta tag, its rebuild command is the README's and docs/REPRODUCIBLE-BUILD.md's own; \"In your browser\" names the extension and the web wallet; the claim says a web page is served again on each visit", async ({ page, request }) => {
+  const text = oneLine(await (await request.get('/verify.txt')).text());
+  const v = await (await request.get('/verify.json')).json();
+  expect(v.webWallet, '/verify.json has no webWallet').toBeTruthy();
+
+  // The files: each one /app/sha256sums.txt lists, fetched and hashed here; the built folder holds those and the sums file only.
+  const sumsRes = await request.get(`${APP}sha256sums.txt`);
+  expect(sumsRes.status(), `${APP}sha256sums.txt is not served`).toBe(200);
+  const sums = await sumsRes.body();
+  const listed = sums.toString('utf8').split('\n').filter(Boolean).map((line) => {
+    const m = line.match(/^([0-9a-f]{64}) {2}(\S+)$/);
+    expect(m, `not a "<sha256>  <path>" line: ${line}`).toBeTruthy();
+    return { sha256: m![1], path: m![2] };
+  });
+  expect(listed.map((f) => f.path)).toContain('index.html');
+  const served: { path: string; size: number; sha256: string }[] = [];
+  for (const f of listed) {
+    const res = await request.get(`${APP}${f.path}`);
+    expect(res.status(), `${APP}${f.path} is not served`).toBe(200);
+    const body = await res.body();
+    expect(sha256hex(body), `${APP}${f.path} is not the file sha256sums.txt lists`).toBe(f.sha256);
+    served.push({ path: f.path, size: body.length, sha256: sha256hex(body) });
+  }
+  const appDir = fileURLToPath(new URL('app/', dist));
+  const onDisk = readdirSync(appDir, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => relative(appDir, join(f.parentPath, f.name)));
+  expect(onDisk.sort()).toEqual([...listed.map((f) => f.path), 'sha256sums.txt'].sort());
+  expect(v.webWallet).toMatchObject({ url: `${SITE}${APP}`, sums: { url: `${SITE}${APP}sha256sums.txt`, sha256: sha256hex(sums) } });
+  expect(v.webWallet.files).toEqual(served);
+
+  // The Content-Security-Policy: the served page's meta tag, read by the browser's own HTML parser.
+  const html = await (await request.get(APP)).text();
+  const csp = await page.evaluate((h) => new DOMParser().parseFromString(h, 'text/html').querySelector('meta[http-equiv="Content-Security-Policy" i]')?.getAttribute('content') ?? null, html);
+  expect(csp, 'the served /app/ page has no Content-Security-Policy meta tag').toBeTruthy();
+  expect(v.webWallet.csp).toBe(csp);
+
+  // The rebuild: the docs' own command, and the file it writes to compare.
+  for (const file of ['README.md', 'docs/REPRODUCIBLE-BUILD.md']) expect(docsBuildCommands(file), `${file} gives no web wallet build command`).toContain(WEB_COMMAND);
+  expect(v.webWallet.rebuild).toBe(WEB_COMMAND);
+  expect(v.webWallet.rebuilt).toBe('web/dist-mainnet/sha256sums.txt');
+
+  // "In your browser" and what it is: the extension and the web wallet.
+  expect(v.modes[0].name).toBe('In your browser');
+  expect(v.modes[0].what).toMatch(/\bthe extension\b/);
+  expect(v.modes[0].what).toContain(`the web wallet at ${SITE}${APP}`);
+  expect(v.what).toMatch(/\bweb wallet\b/);
+
+  // The text: both claims, each with its way to check it, and the honest framing.
+  for (const value of [`${SITE}${APP}sha256sums.txt`, sha256hex(sums), `lists ${listed.length} files`, 'shasum -a 256', csp!, WEB_COMMAND, 'web/dist-mainnet/sha256sums.txt', `the web wallet at ${SITE}${APP}`])
+    expect(text).toContain(value);
+  expect(text).toMatch(/served again on each visit/);
+  expect(withoutAppCsp(text)).not.toMatch(PERSUADE);
 });
 
 test('Verify with your AI: "Copy verification prompt" copies /verify.txt word for word with the copy animation; "Ask Claude" and "Ask ChatGPT" open a new tab (rel noreferrer) with that prompt, or with the short one that points to /verify.txt when the full one would make the link longer than 2,000 characters', async ({ page, context }) => {
@@ -399,7 +592,7 @@ test('Verify with your AI: "Copy verification prompt" copies /verify.txt word fo
   expect(carried[0], 'both links carry the same prompt').toBe(carried[1]);
 });
 
-test("/privacy: linked from the footer beside the Source code link; keys are made and kept on the device, encrypted with the password; nothing is collected (no analytics, no cookies, no servers of ours); the one RPC host is this site's mainnet RPC, the same the served extension's manifest allows, and it sees the IP address and the public addresses; a contact placeholder; no third-party loads", async ({ page, request, baseURL }) => {
+test("/privacy: linked from the footer beside the Source code link; keys are made and kept on the device, encrypted with the password; nothing is collected (no analytics, no cookies) and nothing is stored about you; the only code of ours on a server is the relay, which keeps no logs (the page no longer says \"no servers of ours\"); the extension and the live panel talk only to this site's relay to mainnet (twentyfortyeightbit.pages.dev/rpc), whose host is the one the served extension's manifest allows; the relay runs on Cloudflare, which sees the IP address like any website host, keeps no logs of its own and passes neither the IP address nor where a request came from to the RPC provider, which sees the public addresses; a contact placeholder; no third-party loads", async ({ page, request, baseURL }) => {
   await page.goto('/');
   const foot = page.locator('.foot');
   await expect(foot.getByRole('link', { name: 'Source code', exact: true })).toHaveAttribute('href', SOURCE);
@@ -421,16 +614,25 @@ test("/privacy: linked from the footer beside the Source code link; keys are mad
     /we collect nothing/i,
     /no analytics/i,
     /no cookies/i,
-    /no servers of ours/i,
-    new RegExp(`Solana mainnet RPC \\(${host.replace(/\./g, '\\.')}\\)`),
+    // v0.1.5: the relay is code of ours on a server, so the page says what runs there instead of "no servers of ours".
+    'and nothing stored about you.',
+    'The only code of ours that runs on a server is the relay described below, which keeps no logs.',
+    // v0.1.5: the RPC named is this site's relay, on Cloudflare, which forwards to the RPC provider.
+    `this site's relay to Solana mainnet (${new URL(RELAY).host}${new URL(RELAY).pathname})`,
+    'The relay runs on Cloudflare, which hosts this site and, like any website host, sees your IP address.',
+    'without your IP address or where it came from',
+    'keeps no logs of its own',
+    'the provider sees the public addresses asked about and the transactions you send, but not your IP address',
     /read balances/i,
     /send transactions/i,
     /IP address/,
     /public addresses/,
     /CONTACT_EMAIL_TBD/,
   ])
-    expect(text).toMatch(fact);
+    if (typeof fact === 'string') expect(text).toContain(fact);
+    else expect(text).toMatch(fact);
   expect(text).not.toMatch(/devnet/i);
+  expect(text).not.toMatch(/no servers of ours/i);
 
   // The extension the site serves talks to that same host and no other (its manifest's connect-src).
   const dir = mkdtempSync(join(tmpdir(), 'site-privacy-'));

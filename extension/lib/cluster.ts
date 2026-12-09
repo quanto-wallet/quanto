@@ -80,12 +80,9 @@ export async function assertGenesis(connection: { getGenesisHash(): Promise<stri
   if (hash !== cluster.genesisHash) throw new Error(`refusing: this RPC's genesis hash ${hash} is not ${cluster.name}'s`);
 }
 
-/** The extension pages' CSP: the extension's own files ('self': the signer's WebAssembly) and the build's one RPC host,
- *  over https and wss (web3.js's websocket). A local validator serves its websocket on the next port (solana-test-validator --rpc-port). */
+/** The extension pages' CSP: the extension's own files ('self': the signer's WebAssembly) and the build's one RPC host.
+ *  No websocket: the extension confirms by asking over https (lib/chain.ts), and web3.js opens its socket only for a
+ *  subscription, which the extension never makes. */
 export function csp(rpc: string): string {
-  const url = new URL(rpc);
-  const ws = new URL(rpc);
-  ws.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-  if (url.port) ws.port = String(Number(url.port) + 1);
-  return `script-src 'self' 'wasm-unsafe-eval'; object-src 'self'; connect-src 'self' ${url.origin} ${ws.origin};`;
+  return `script-src 'self' 'wasm-unsafe-eval'; object-src 'self'; connect-src 'self' ${new URL(rpc).origin};`;
 }

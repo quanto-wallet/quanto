@@ -1,7 +1,8 @@
 # Quanto
 
 Quanto (the 2048bit quantum-resistant vault) is a Solana wallet, in beta: a Chrome extension with two accounts from one
-24-word recovery phrase.
+24-word recovery phrase. The same wallet also runs as a normal web page, the web wallet at
+https://twentyfortyeightbit.pages.dev/app/, with nothing to install. For larger amounts, use the extension.
 
 - **Wallet**: an ordinary Solana account with an ordinary (Ed25519) key. It holds SOL and pays the network fees.
 - **Vault**: a quantum-resistant account. "Funds in the vault can only be moved with a hash-based one-time signature.
@@ -63,9 +64,12 @@ npm run build -w signer         # signer/pkg: the WebAssembly signer; it fails u
 npm run check                   # the unit tests
 npm run typecheck -w extension
 npm run build -w extension      # devnet: extension/.output/qwallet-extension-<version>-chrome.zip
-WXT_MAINNET_RPC=https://... npm run build:mainnet -w extension
+WXT_MAINNET_RPC=https://twentyfortyeightbit.pages.dev/rpc npm run build:mainnet -w extension
                                 # mainnet beta: extension/.output-mainnet/qwallet-extension-mainnet-<version>-chrome.zip
-sha256sum extension/.output-mainnet/*.zip
+sha256sum extension/.output-mainnet/*.zip   # at a release's commit: the published zip's sha256
+npm run build -w web            # the web wallet, devnet: web/dist/, with web/dist/sha256sums.txt
+WXT_MAINNET_RPC=https://twentyfortyeightbit.pages.dev/rpc npm run build:mainnet -w web
+                                # the web wallet, mainnet beta: web/dist-mainnet/, with web/dist-mainnet/sha256sums.txt
 scripts/check-build.sh          # rebuilds the program from a clean copy: sha256 d915abb5..., 22,848 bytes = clusters.json
 ```
 
@@ -74,11 +78,16 @@ scripts/check-build.sh          # rebuilds the program from a clean copy: sha256
   same bytes as on chain.
 - **The extension**: the mainnet build takes its RPC URL as an input, `WXT_MAINNET_RPC`, and compiles it in (the
   extension talks to that one RPC, and its manifest allows only that host). So the zip's bytes depend on the URL: the
-  same tree and the same URL give the same zip, byte for byte. The published zips were built with the extension's own RPC
-  URL. That URL, with its API key, is inside every published zip: a browser extension that talks to an RPC must carry its
-  address, so this key is public by design. It is a separate key from the website's, limited in the RPC provider's
-  settings. It is not in this repository, so the published hashes rebuild only with that URL (it can be read from the
-  published zip's `background.js`). Your own RPC URL may carry a private API key: keep it out of committed files and logs.
+  same tree and the same URL give the same zip, byte for byte. From 0.1.5 the published zips are built with the website's
+  relay, `https://twentyfortyeightbit.pages.dev/rpc`, which holds no key, so the command above, run at a release's commit,
+  rebuilds the published zip from this public source: its sha256 must equal the one the website gives (`/verify.txt`).
+  Releases up to 0.1.4 were built with an RPC provider's URL, API key included, so their zips rebuild only with that URL.
+- **The web wallet**: `web/build.mjs` builds the extension's own screens and signer as one normal page, with the same
+  settings (`WXT_MAINNET_RPC` for mainnet, compiled in). Its folder holds `index.html`, `assets/` and `sha256sums.txt`,
+  the sha256 of every other file in it (`sha256sum -c sha256sums.txt` checks them there). The website's build puts it
+  at `/app/` (`site/scripts/build-app.mjs`), so the served `/app/sha256sums.txt` must equal the rebuilt
+  `web/dist-mainnet/sha256sums.txt` byte for byte (`/verify.txt` gives its sha256). A web page is served again on each
+  visit, so this checks what is served now.
 - **The website's RPC, `/rpc`**: the website serves a mainnet RPC at `https://twentyfortyeightbit.pages.dev/rpc`
   (`site/functions/rpc.js`, a Cloudflare Pages Function), so a build pointed at it (`WXT_MAINNET_RPC` or
   `SITE_MAINNET_RPC` set to that URL) carries no provider key. It forwards a POST JSON-RPC call, or a batch of up to 20,
@@ -92,8 +101,8 @@ scripts/check-build.sh          # rebuilds the program from a clean copy: sha256
 
 | Variable | What it is |
 |---|---|
-| `WXT_MAINNET_RPC` | the mainnet extension build's RPC (https), compiled into the build |
-| `SITE_MAINNET_RPC` | the mainnet website build's RPC (https), for its live check of the program |
+| `WXT_MAINNET_RPC` | the mainnet extension build's RPC (https), compiled into the build; the published builds use `https://twentyfortyeightbit.pages.dev/rpc` |
+| `SITE_MAINNET_RPC` | the mainnet website build's RPC (https), for its live check of the program; the published builds use `https://twentyfortyeightbit.pages.dev/rpc` |
 | `QW_DEVNET_FEE_PAYER` | path to a devnet keypair file that pays the fees of the core proof and the extension's `--devnet` run; read by path, never printed |
 | `QW_MAINNET_KEYS_DIR` | for `scripts/deploy-mainnet.sh` only: the folder, outside the repository, with `deployer.json` and `program.json` (raw logs go to its `logs/`) |
 | `QW_PROOF_DIR` | where the test runners write their logs; default `proof/` in the repository, which git ignores |
@@ -102,8 +111,8 @@ scripts/check-build.sh          # rebuilds the program from a clean copy: sha256
 
 ## Tests
 
-- `npm run check`: the unit tests (signer, core, design tokens, extension), and a check that no tracked file holds
-  private paths or names.
+- `npm run check`: the unit tests (signer, core, design tokens, extension, the web wallet's `web/test`), and a check that
+  no tracked file holds private paths or names.
 - `npm run proof`: the core proof (`DECISION.md` section 3): a new vault on real devnet, deposit, two one-time-signed
   withdrawals, replayed and tampered spends refused by the program, restore, close. It needs `QW_DEVNET_FEE_PAYER`.
   With `PRACTICE_RPC=http://127.0.0.1:<port>` it runs on a local `solana-test-validator` instead.
@@ -113,6 +122,9 @@ scripts/check-build.sh          # rebuilds the program from a clean copy: sha256
   Quanto Offline file, built from the same commit, in a second browser with the network off (every request blocked and
   counted: none), next to the extension. It deletes its builds when the code has uncommitted changes, so run it on
   committed code.
+- `node web/e2e/run.mjs [--mainnet-rules | --devnet]`: the web wallet end to end in Chromium (Playwright), as a normal
+  page, on a local validator, or on real devnet with `--devnet`. It uses the same local validator port as the extension
+  e2e, so run the two one at a time (it refuses to start when that port is busy).
 - `cd program-tests && cargo test`: the program's exploit tests in LiteSVM, each asserting the exploit is refused.
 - `cd site && npm ci && npm test`: both website builds (devnet and mainnet beta) and their Playwright tests.
 
@@ -132,11 +144,12 @@ Mainnet beta. Read these before you put real SOL in it.
 | `signer/` | WinterWallet's Rust signing crate, compiled to WebAssembly |
 | `core/` | the vault and the one-time rule (a key is marked used before its signature leaves the device), and the offline cold vault's request and response format (`core/PROGRAM.md`) |
 | `extension/` | the Chrome extension (WXT, React, Manifest V3); it also watches a cold vault, prepares its spends and sends the signatures made offline |
+| `web/` | the web wallet at /app: the extension's own screens and signer in a normal page |
 | `offline/` | Quanto Offline, the offline cold vault's side: one self-contained HTML file for a computer that stays offline (`offline/README.md`) |
-| `site/` | the website (Astro), one static page per network; its build also builds Quanto Offline and serves it with its sha256 |
+| `site/` | the website (Astro), one static page per network; its build also builds Quanto Offline and the web wallet and serves them with their sha256s |
 | `vendor/winterwallet/` | the program, its SDK and its tests (`PINNED.txt` says what changed) |
 | `program-tests/` | LiteSVM tests of the compiled program |
-| `scripts/` | `verify-build.sh` (the program rebuilt in Docker and compared with mainnet), `check-build.sh` (the same rebuild with locally installed Solana tools), `deploy-mainnet.sh` (the deploy, done once) |
+| `scripts/` | `verify-build.sh` (the program rebuilt in Docker and compared with mainnet), `check-build.sh` (the same rebuild with locally installed Solana tools), `deploy-mainnet.sh` (the deploy, done once), `rpc-read.ts` (the tests' own reads of a public RPC: a time limit on each try, busy answers asked again within a bound) |
 | `design/`, `brand/` | design tokens, icons and the logo |
 
 `DECISION.md` (what we built on and why), `DESIGN.md` (the look), `core/PROGRAM.md` (the program's changes and
